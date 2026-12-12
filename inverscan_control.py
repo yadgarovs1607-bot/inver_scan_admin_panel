@@ -1,0 +1,1243 @@
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+import control_engine
+
+APP_VERSION = "1.0.0"
+SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
+
+
+def fmt_qty(val: float) -> str:
+    try:
+        v = float(val or 0.0)
+    except Exception:
+        return "0"
+    if abs(v - round(v)) < 1e-6:
+        return f"{int(round(v)):,}".replace(",", " ")
+    return f"{v:,.2f}".replace(",", " ")
+
+
+# =============================================================================
+# Background Worker Thread
+# =============================================================================
+class WorkerThread(QThread):
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn: Callable, *args, **kwargs) -> None:
+        super().__init__()
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self) -> None:
+        try:
+            res = self._fn(*self._args, **self._kwargs)
+            self.finished_ok.emit(res)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+# =============================================================================
+# Smooth 10-Second Circular Sync Spinner ("Формирование данных...")
+# =============================================================================
+class CircularSyncSpinner(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(110, 110)
+        self._angle = 0
+        self._remaining = 10
+        self._dark = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(25)
+        self._timer.timeout.connect(self._tick)
+
+    def set_dark_mode(self, dark: bool) -> None:
+        self._dark = bool(dark)
+        self.update()
+
+    def start(self, seconds: int = 10) -> None:
+        self._remaining = seconds
+        self._angle = 0
+        self._timer.start()
+        self.update()
+
+    def set_remaining(self, sec: int) -> None:
+        self._remaining = max(0, sec)
+        self.update()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.update()
+
+    def _tick(self) -> None:
+        self._angle = (self._angle + 10) % 360
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(10, 10, self.width() - 20, self.height() - 20)
+
+        # Track circle
+        track_col = QColor("#334155") if self._dark else QColor("#FEE2E2")
+        p.setPen(QPen(track_col, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawEllipse(rect)
+
+        # Spinning crimson arc
+        arc_col = QColor("#EF4444") if self._dark else QColor("#DC2626")
+        p.setPen(QPen(arc_col, 8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(rect, -self._angle * 16, -110 * 16)
+
+        # Countdown text
+        txt_col = QColor("#F8FAFC") if self._dark else QColor("#991B1B")
+        p.setPen(txt_col)
+        p.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, f"{self._remaining} с")
+
+
+# =============================================================================
+# Crimson-Red Executive Themes (Light White Canvas + Optional Dark Mode)
+# =============================================================================
+LIGHT_QSS = """
+QMainWindow, QWidget {
+    background: #F8FAFC;
+    color: #0F172A;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9.5pt;
+}
+QFrame#TopBar {
+    background: #FFFFFF;
+    border-bottom: 2px solid #FECACA;
+}
+QFrame#Card {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+QFrame#KpiCard {
+    background: #FFFFFF;
+    border: 1px solid #FECACA;
+    border-left: 4px solid #DC2626;
+    border-radius: 8px;
+}
+QFrame#ProgressStrip {
+    background: #FEF2F2;
+    border-bottom: 1px solid #FECACA;
+}
+QLabel#BrandBadge {
+    background: #DC2626;
+    color: #FFFFFF;
+    border-radius: 7px;
+    font-size: 11pt;
+    font-weight: 800;
+}
+QLabel#BrandTitle {
+    color: #0F172A;
+    font-size: 12.5pt;
+    font-weight: 800;
+}
+QLabel#BranchPill {
+    background: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+    border-radius: 12px;
+    padding: 4px 12px;
+    font-size: 9pt;
+    font-weight: 700;
+}
+QPushButton {
+    background: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 6px 13px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background: #FEF2F2;
+    border-color: #DC2626;
+    color: #B91C1C;
+}
+QPushButton#DangerPrimary {
+    background: #DC2626;
+    color: #FFFFFF;
+    border: none;
+    padding: 7px 15px;
+    font-weight: 700;
+}
+QPushButton#DangerPrimary:hover {
+    background: #B91C1C;
+}
+QPushButton#DangerDark {
+    background: #7F1D1D;
+    color: #FFFFFF;
+    border: none;
+    padding: 7px 15px;
+    font-weight: 700;
+}
+QPushButton#DangerDark:hover {
+    background: #991B1B;
+}
+QPushButton#InfoBtn, QPushButton#ThemeBtn {
+    background: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+    border-radius: 13px;
+    font-size: 9.5pt;
+    font-weight: 700;
+    padding: 0;
+}
+QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover {
+    background: #DC2626;
+    color: #FFFFFF;
+    border-color: #DC2626;
+}
+QLineEdit, QComboBox {
+    background: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-size: 10pt;
+}
+QLineEdit:focus, QComboBox:focus {
+    border: 2px solid #DC2626;
+}
+QTabWidget::pane {
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+    border-radius: 8px;
+}
+QTabBar::tab {
+    background: #F1F5F9;
+    color: #475569;
+    padding: 9px 18px;
+    margin-right: 4px;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    font-weight: 700;
+}
+QTabBar::tab:selected {
+    background: #DC2626;
+    color: #FFFFFF;
+}
+QTableWidget {
+    background: #FFFFFF;
+    alternate-background-color: #F8FAFC;
+    color: #0F172A;
+    gridline-color: #E2E8F0;
+    border: none;
+    selection-background-color: #FEE2E2;
+    selection-color: #991B1B;
+}
+QHeaderView::section {
+    background: #FEF2F2;
+    color: #991B1B;
+    border: none;
+    border-right: 1px solid #FECACA;
+    border-bottom: 2px solid #FCA5A5;
+    padding: 7px 10px;
+    font-weight: 700;
+    font-size: 8.5pt;
+}
+QProgressBar {
+    background: #FEE2E2;
+    border: 1px solid #FCA5A5;
+    border-radius: 6px;
+    text-align: center;
+    color: #7F1D1D;
+    font-weight: 700;
+    height: 22px;
+}
+QProgressBar::chunk {
+    background: #DC2626;
+    border-radius: 5px;
+}
+"""
+
+DARK_QSS = """
+QMainWindow, QWidget {
+    background: #0F172A;
+    color: #E2E8F0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 9.5pt;
+}
+QFrame#TopBar {
+    background: #1E293B;
+    border-bottom: 2px solid #7F1D1D;
+}
+QFrame#Card {
+    background: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 10px;
+}
+QFrame#KpiCard {
+    background: #1E293B;
+    border: 1px solid #7F1D1D;
+    border-left: 4px solid #EF4444;
+    border-radius: 8px;
+}
+QFrame#ProgressStrip {
+    background: #2A1215;
+    border-bottom: 1px solid #7F1D1D;
+}
+QLabel#BrandBadge {
+    background: #DC2626;
+    color: #FFFFFF;
+    border-radius: 7px;
+    font-size: 11pt;
+    font-weight: 800;
+}
+QLabel#BrandTitle { color: #F8FAFC; font-size: 12.5pt; font-weight: 800; }
+QLabel#BranchPill {
+    background: #450A0A; color: #FCA5A5; border: 1px solid #EF4444;
+    border-radius: 12px; padding: 4px 12px; font-size: 9pt; font-weight: 700;
+}
+QPushButton {
+    background: #1E293B; color: #E2E8F0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 13px; font-weight: 600;
+}
+QPushButton:hover { background: #450A0A; border-color: #EF4444; color: #FCA5A5; }
+QPushButton#DangerPrimary {
+    background: #DC2626; color: #FFFFFF; border: none; padding: 7px 15px; font-weight: 700;
+}
+QPushButton#DangerPrimary:hover { background: #B91C1C; }
+QPushButton#DangerDark {
+    background: #7F1D1D; color: #FFFFFF; border: none; padding: 7px 15px; font-weight: 700;
+}
+QPushButton#DangerDark:hover { background: #991B1B; }
+QPushButton#InfoBtn, QPushButton#ThemeBtn {
+    background: #0F172A; color: #FCA5A5; border: 1px solid #7F1D1D;
+    border-radius: 13px; font-size: 9.5pt; font-weight: 700; padding: 0;
+}
+QPushButton#InfoBtn:hover, QPushButton#ThemeBtn:hover { background: #DC2626; color: #FFFFFF; }
+QLineEdit, QComboBox {
+    background: #0F172A; color: #F1F5F9; border: 1px solid #334155;
+    border-radius: 6px; padding: 7px 11px; font-size: 10pt;
+}
+QLineEdit:focus, QComboBox:focus { border: 2px solid #EF4444; }
+QTabWidget::pane { border: 1px solid #334155; background: #1E293B; border-radius: 8px; }
+QTabBar::tab {
+    background: #0F172A; color: #94A3B8; padding: 9px 18px; margin-right: 4px;
+    border-top-left-radius: 7px; border-top-right-radius: 7px; font-weight: 700;
+}
+QTabBar::tab:selected { background: #DC2626; color: #FFFFFF; }
+QTableWidget {
+    background: #0F172A; alternate-background-color: #162033; color: #E2E8F0;
+    gridline-color: #1E293B; border: none;
+    selection-background-color: #7F1D1D; selection-color: #FFFFFF;
+}
+QHeaderView::section {
+    background: #2A1215; color: #FCA5A5; border: none;
+    border-right: 1px solid #7F1D1D; border-bottom: 2px solid #EF4444;
+    padding: 7px 10px; font-weight: 700; font-size: 8.5pt;
+}
+QProgressBar {
+    background: #450A0A; border: 1px solid #7F1D1D; border-radius: 6px;
+    text-align: center; color: #FEE2E2; font-weight: 700; height: 22px;
+}
+QProgressBar::chunk { background: #DC2626; border-radius: 5px; }
+"""
+
+
+# =============================================================================
+# Main Window: InverScan Control (Parent / Senior Auditor Dashboard)
+# =============================================================================
+class InverScanControlWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("InverScan Control — Панель управления филиалом")
+        self.resize(1280, 800)
+        self.setMinimumSize(1024, 660)
+
+        ico = control_engine.BUNDLE_DIR / "assets" / "inverscan_control.ico"
+        if ico.exists():
+            self.setWindowIcon(QIcon(str(ico)))
+
+        self._workers: List[QThread] = []
+        self._current_branch: str = ""
+        self._dark_mode: bool = bool(control_engine.load_prefs().get("dark_mode", False))
+        self._catalog_by_bc: Dict[str, dict] = {}
+        self._catalog_by_art: Dict[str, dict] = {}
+        self._ostatka_map: Dict[str, dict] = {}
+        self._upload_poll_active: bool = False
+        self._upload_poll_started: float = 0.0
+        self._lookup_countdown_sec: int = 0
+        self._pending_lookup_query: str = ""
+
+        self._build_ui()
+        self._apply_theme(self._dark_mode)
+
+        # 10-second live refresh timer
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(10_000)
+        self._poll_timer.timeout.connect(self._refresh_branch_status)
+
+        # Fast 1.5s progress bar poll timer during Force Upload All
+        self._upload_timer = QTimer(self)
+        self._upload_timer.setInterval(1_500)
+        self._upload_timer.timeout.connect(self._poll_force_upload_progress)
+
+        # 1s countdown timer for 10-second live ostatka lookup sync
+        self._lookup_timer = QTimer(self)
+        self._lookup_timer.setInterval(1_000)
+        self._lookup_timer.timeout.connect(self._on_lookup_tick)
+
+        self._load_initial_data()
+
+    def _start_worker(self, fn: Callable, on_ok: Callable, on_err: Callable, *args, **kwargs) -> None:
+        w = WorkerThread(fn, *args, **kwargs)
+        self._workers.append(w)
+
+        def _cleanup() -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            w.deleteLater()
+
+        w.finished_ok.connect(on_ok)
+        w.failed.connect(on_err)
+        w.finished.connect(_cleanup)
+        w.start()
+
+    # =========================================================================
+    # UI Construction
+    # =========================================================================
+    def _build_ui(self) -> None:
+        root = QWidget()
+        self.setCentralWidget(root)
+        main_lay = QVBoxLayout(root)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(0)
+
+        # Top Bar
+        top = QFrame()
+        top.setObjectName("TopBar")
+        top.setFixedHeight(56)
+        t_lay = QHBoxLayout(top)
+        t_lay.setContentsMargins(16, 8, 16, 8)
+        t_lay.setSpacing(10)
+
+        badge = QLabel("IC")
+        badge.setObjectName("BrandBadge")
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(34, 34)
+
+        lbl_brand = QLabel("InverScan Control")
+        lbl_brand.setObjectName("BrandTitle")
+
+        self.lbl_branch_pill = QLabel("")
+        self.lbl_branch_pill.setObjectName("BranchPill")
+        self.lbl_branch_pill.setVisible(False)
+
+        self.btn_switch_branch = QPushButton("Сменить филиал")
+        self.btn_switch_branch.setVisible(False)
+        self.btn_switch_branch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_switch_branch.clicked.connect(self._go_branch_select)
+
+        self.btn_force_upload = QPushButton("📤 Загрузить все в бот")
+        self.btn_force_upload.setObjectName("DangerPrimary")
+        self.btn_force_upload.setVisible(False)
+        self.btn_force_upload.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_force_upload.clicked.connect(self._on_force_upload_all)
+
+        self.btn_close_all = QPushButton("🧹 Закрыть все сеансы")
+        self.btn_close_all.setObjectName("DangerDark")
+        self.btn_close_all.setVisible(False)
+        self.btn_close_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_all.clicked.connect(self._on_close_all_branch)
+
+        self.btn_theme = QPushButton("🌙")
+        self.btn_theme.setObjectName("ThemeBtn")
+        self.btn_theme.setFixedSize(26, 26)
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.setToolTip("Тёмная / светлая тема")
+        self.btn_theme.clicked.connect(self._toggle_dark_mode)
+
+        self.btn_about = QPushButton("i")
+        self.btn_about.setObjectName("InfoBtn")
+        self.btn_about.setFixedSize(26, 26)
+        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_about.setToolTip("О программе")
+        self.btn_about.clicked.connect(self._show_about_dialog)
+
+        t_lay.addWidget(badge)
+        t_lay.addWidget(lbl_brand)
+        t_lay.addWidget(self.lbl_branch_pill)
+        t_lay.addWidget(self.btn_switch_branch)
+        t_lay.addStretch(1)
+        t_lay.addWidget(self.btn_force_upload)
+        t_lay.addWidget(self.btn_close_all)
+        t_lay.addWidget(self.btn_theme)
+        t_lay.addWidget(self.btn_about)
+        main_lay.addWidget(top)
+
+        # Force Upload Linear Progress Strip (hidden until triggered)
+        self.progress_strip = QFrame()
+        self.progress_strip.setObjectName("ProgressStrip")
+        self.progress_strip.setVisible(False)
+        p_lay = QHBoxLayout(self.progress_strip)
+        p_lay.setContentsMargins(16, 8, 16, 8)
+        p_lay.setSpacing(12)
+
+        self.lbl_progress_msg = QLabel("Отправка команды всем терминалам...")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700;")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setMinimumWidth(280)
+        btn_hide_prog = QPushButton("✕")
+        btn_hide_prog.setFixedWidth(28)
+        btn_hide_prog.clicked.connect(lambda: self.progress_strip.setVisible(False))
+
+        p_lay.addWidget(self.lbl_progress_msg, 1)
+        p_lay.addWidget(self.progress_bar, 1)
+        p_lay.addWidget(btn_hide_prog)
+        main_lay.addWidget(self.progress_strip)
+
+        # Stacked pages: 0 = Branch Selector, 1 = Branch Control Center
+        self.stack = QStackedWidget()
+        self.page_select = self._build_select_page()
+        self.page_control = self._build_control_page()
+        self.stack.addWidget(self.page_select)
+        self.stack.addWidget(self.page_control)
+        main_lay.addWidget(self.stack, 1)
+
+    def _build_select_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        card = QFrame()
+        card.setObjectName("Card")
+        card.setFixedWidth(480)
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(32, 32, 32, 32)
+        c_lay.setSpacing(14)
+
+        lbl_kicker = QLabel("ПАНЕЛЬ СТАРШЕГО АУДИТОРА")
+        lbl_kicker.setStyleSheet("color: #DC2626; font-size: 8.5pt; font-weight: 800; letter-spacing: 1px;")
+        lbl_h = QLabel("Выберите филиал для контроля")
+        lbl_h.setStyleSheet("font-size: 16pt; font-weight: 800;")
+        lbl_desc = QLabel(
+            "Все активные ПК выбранного филиала, блокировка сеансов, массовая выгрузка в бот и живая сверка с остатками 1C."
+        )
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("color: #64748B; font-size: 9.5pt;")
+
+        self.cmb_branch = QComboBox()
+        self.cmb_branch.setMinimumHeight(40)
+
+        self.btn_enter_branch = QPushButton("Открыть контроль филиала →")
+        self.btn_enter_branch.setObjectName("DangerPrimary")
+        self.btn_enter_branch.setMinimumHeight(42)
+        self.btn_enter_branch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_enter_branch.clicked.connect(self._enter_selected_branch)
+
+        self.lbl_catalog_info = QLabel("Синхронизация каталога с сервером...")
+        self.lbl_catalog_info.setStyleSheet("color: #64748B; font-size: 8.5pt;")
+
+        c_lay.addWidget(lbl_kicker)
+        c_lay.addWidget(lbl_h)
+        c_lay.addWidget(lbl_desc)
+        c_lay.addSpacing(6)
+        c_lay.addWidget(self.cmb_branch)
+        c_lay.addWidget(self.btn_enter_branch)
+        c_lay.addSpacing(4)
+        c_lay.addWidget(self.lbl_catalog_info)
+
+        lay.addWidget(card)
+        return page
+
+    def _build_control_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 12, 16, 14)
+        lay.setSpacing(12)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_live_tab(), "📡 Живой контроль (10 сек)")
+        self.tabs.addTab(self._build_lookup_tab(), "⚖️ Живая сверка с 1C Остатками")
+        lay.addWidget(self.tabs, 1)
+        return page
+
+    def _make_kpi_card(self, label: str) -> tuple[QFrame, QLabel]:
+        card = QFrame()
+        card.setObjectName("KpiCard")
+        l = QVBoxLayout(card)
+        l.setContentsMargins(14, 10, 14, 10)
+        l.setSpacing(2)
+        lbl_t = QLabel(label)
+        lbl_t.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 700;")
+        lbl_v = QLabel("0")
+        lbl_v.setStyleSheet("font-size: 18pt; font-weight: 800;")
+        l.addWidget(lbl_t)
+        l.addWidget(lbl_v)
+        return card, lbl_v
+
+    def _build_live_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(12)
+
+        # KPI Row
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(12)
+        c1, self.val_online = self._make_kpi_card("Онлайн ПК")
+        c2, self.val_qty = self._make_kpi_card("Всего подсчитано (шт.)")
+        c3, self.val_rows = self._make_kpi_card("Всего строк")
+        c4, self.val_uploaded = self._make_kpi_card("Загружено в бот")
+        for c in (c1, c2, c3, c4):
+            kpi_row.addWidget(c, 1)
+        lay.addLayout(kpi_row)
+
+        # Toolbar
+        bar = QHBoxLayout()
+        self.lbl_last_sync = QLabel("Ожидание обновления...")
+        self.lbl_last_sync.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+        btn_ref = QPushButton("↻ Обновить сейчас")
+        btn_ref.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_ref.clicked.connect(self._refresh_branch_status)
+        bar.addWidget(self.lbl_last_sync, 1)
+        bar.addWidget(btn_ref)
+        lay.addLayout(bar)
+
+        # Terminals Table
+        self.tbl_sessions = QTableWidget(0, 8)
+        self.tbl_sessions.setHorizontalHeaderLabels([
+            "Сотрудник", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Статус", "Управление"
+        ])
+        self.tbl_sessions.setAlternatingRowColors(True)
+        self.tbl_sessions.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_sessions.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_sessions.verticalHeader().setVisible(False)
+        hdr = self.tbl_sessions.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
+        self.tbl_sessions.setColumnWidth(7, 220)
+        lay.addWidget(self.tbl_sessions, 1)
+        return w
+
+    def _build_lookup_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(12)
+
+        # Controls Row: Load ostatka.xlsx + Barcode/Article Input
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+
+        self.btn_load_ost = QPushButton("📂 Загрузить ostatka.xlsx")
+        self.btn_load_ost.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_load_ost.clicked.connect(self._on_load_ostatka)
+
+        self.lbl_ost_status = QLabel("Остатки 1C не загружены")
+        self.lbl_ost_status.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+
+        self.inp_lookup = QLineEdit()
+        self.inp_lookup.setPlaceholderText("Введите или сканируйте Штрихкод / Артикул товара...")
+        self.inp_lookup.setMinimumWidth(340)
+        self.inp_lookup.returnPressed.connect(self._on_start_live_lookup)
+
+        self.btn_check_item = QPushButton("🔍 Проверить в эфире")
+        self.btn_check_item.setObjectName("DangerPrimary")
+        self.btn_check_item.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_item.clicked.connect(self._on_start_live_lookup)
+
+        top_row.addWidget(self.btn_load_ost)
+        top_row.addWidget(self.lbl_ost_status)
+        top_row.addStretch(1)
+        top_row.addWidget(self.inp_lookup)
+        top_row.addWidget(self.btn_check_item)
+        lay.addLayout(top_row)
+
+        # Spinner Panel (shown during 10-second live sync)
+        self.spinner_panel = QFrame()
+        self.spinner_panel.setObjectName("Card")
+        self.spinner_panel.setVisible(False)
+        sp_lay = QVBoxLayout(self.spinner_panel)
+        sp_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sp_lay.setContentsMargins(24, 36, 24, 36)
+        sp_lay.setSpacing(14)
+        self.spinner = CircularSyncSpinner()
+        self.lbl_spin_text = QLabel("Формирование данных... Синхронизация со всеми терминалами (10 сек)")
+        self.lbl_spin_text.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #DC2626;")
+        sp_lay.addWidget(self.spinner, alignment=Qt.AlignmentFlag.AlignCenter)
+        sp_lay.addWidget(self.lbl_spin_text, alignment=Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.spinner_panel)
+
+        # Result Panel
+        self.result_panel = QWidget()
+        res_lay = QVBoxLayout(self.result_panel)
+        res_lay.setContentsMargins(0, 0, 0, 0)
+        res_lay.setSpacing(12)
+
+        self.lbl_res_product = QLabel("Введите штрихкод или артикул для живой сверки с остатками 1C")
+        self.lbl_res_product.setStyleSheet("font-size: 12pt; font-weight: 800;")
+        res_lay.addWidget(self.lbl_res_product)
+
+        # 3 Comparison KPI Cards
+        cmp_row = QHBoxLayout()
+        cmp_row.setSpacing(12)
+        c_baza, self.val_cmp_baza = self._make_kpi_card("База 1C (ostatka)")
+        c_cnt, self.val_cmp_cnt = self._make_kpi_card("Подсчитано сейчас (живой эфир)")
+        c_diff, self.val_cmp_diff = self._make_kpi_card("Разница (Подсчёт − База)")
+        for c in (c_baza, c_cnt, c_diff):
+            cmp_row.addWidget(c, 1)
+        res_lay.addLayout(cmp_row)
+
+        # Per-Location / Per-Employee Breakdown Table
+        self.tbl_lookup = QTableWidget(0, 5)
+        self.tbl_lookup.setHorizontalHeaderLabels(["Локация", "Сотрудник", "Отдел", "Кол-во", "Статус сеанса"])
+        self.tbl_lookup.setAlternatingRowColors(True)
+        self.tbl_lookup.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_lookup.verticalHeader().setVisible(False)
+        lh = self.tbl_lookup.horizontalHeader()
+        lh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        lh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        lh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        lh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        lh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        res_lay.addWidget(self.tbl_lookup, 1)
+
+        lay.addWidget(self.result_panel, 1)
+        return w
+
+    # =========================================================================
+    # Data Loading & Navigation
+    # =========================================================================
+    def _load_initial_data(self) -> None:
+        def _ok_br(branches: List[str]) -> None:
+            self.cmb_branch.clear()
+            for b in branches:
+                self.cmb_branch.addItem(b, b)
+
+        self._start_worker(control_engine.fetch_branches, _ok_br, lambda _e: None)
+
+        def _ok_cat(res) -> None:
+            by_bc, by_art, cnt = res
+            self._catalog_by_bc = by_bc
+            self._catalog_by_art = by_art
+            self.lbl_catalog_info.setText(f"Каталог товаров синхронизирован: {cnt:,} поз.".replace(",", " "))
+
+        self._start_worker(
+            control_engine.sync_catalog_cache,
+            _ok_cat,
+            lambda _e: self.lbl_catalog_info.setText("Каталог: используется локальный кеш"),
+        )
+
+    def _enter_selected_branch(self) -> None:
+        br = self.cmb_branch.currentData() or self.cmb_branch.currentText().strip()
+        if not br:
+            return
+        self._current_branch = br
+        self.lbl_branch_pill.setText(f"🏢 {br}")
+        self.lbl_branch_pill.setVisible(True)
+        self.btn_switch_branch.setVisible(True)
+        self.btn_force_upload.setVisible(True)
+        self.btn_close_all.setVisible(True)
+        self.stack.setCurrentWidget(self.page_control)
+        self._refresh_branch_status()
+        self._poll_timer.start()
+
+    def _go_branch_select(self) -> None:
+        self._poll_timer.stop()
+        self._upload_timer.stop()
+        self._lookup_timer.stop()
+        self._current_branch = ""
+        self.lbl_branch_pill.setVisible(False)
+        self.btn_switch_branch.setVisible(False)
+        self.btn_force_upload.setVisible(False)
+        self.btn_close_all.setVisible(False)
+        self.progress_strip.setVisible(False)
+        self.stack.setCurrentWidget(self.page_select)
+
+    # =========================================================================
+    # Live 10s Branch Monitor & Session Actions
+    # =========================================================================
+    def _refresh_branch_status(self) -> None:
+        if not self._current_branch:
+            return
+
+        def _ok(data: dict) -> None:
+            self._render_branch_status(data)
+
+        def _err(e: str) -> None:
+            self.lbl_last_sync.setText(f"Ошибка связи с сервером: {e}")
+
+        self._start_worker(control_engine.fetch_branch_status, _ok, _err, self._current_branch)
+
+    def _render_branch_status(self, data: dict) -> None:
+        summary = data.get("summary") or {}
+        sessions = data.get("sessions") or []
+
+        self.val_online.setText(str(summary.get("online_count", 0)))
+        self.val_qty.setText(fmt_qty(summary.get("total_qty", 0)))
+        self.val_rows.setText(fmt_qty(summary.get("total_rows", 0)))
+        self.val_uploaded.setText(f"{summary.get('uploaded_count', 0)} / {summary.get('total_sessions', 0)}")
+        self.lbl_last_sync.setText(f"Обновлено: {time.strftime('%H:%M:%S')} (авто каждые 10 сек)")
+
+        self.tbl_sessions.setRowCount(len(sessions))
+        state_labels = {
+            "scanning": ("🟢 Сканирует", "#15803D"),
+            "idle": ("🟡 Пауза", "#B45309"),
+            "locked": ("🔒 Заблокирован", "#B91C1C"),
+            "offline": ("🔴 Офлайн", "#64748B"),
+            "uploaded": ("✅ В боте", "#1D4ED8"),
+        }
+
+        for r, s in enumerate(sessions):
+            sid = s["session_id"]
+            is_locked = bool(s.get("is_locked"))
+            st_text, st_col = state_labels.get(s.get("state", "offline"), ("🔴 Офлайн", "#64748B"))
+            if s.get("is_uploaded") and s.get("state") != "uploaded":
+                st_text += "  •  ✅"
+
+            vals = [
+                str(s.get("employee") or "—"),
+                str(s.get("target_dept") or "—"),
+                str(s.get("shelf") or s.get("loc_prefix") or "—"),
+                fmt_qty(s.get("total_qty", 0)),
+                str(s.get("total_rows", 0)),
+                str(s.get("unknown_rows", 0)),
+                st_text,
+            ]
+            for c, v in enumerate(vals):
+                item = QTableWidgetItem(v)
+                if c in (3, 4, 5):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if c == 6:
+                    item.setForeground(QColor(st_col))
+                    f = item.font()
+                    f.setBold(True)
+                    item.setFont(f)
+                self.tbl_sessions.setItem(r, c, item)
+
+            # Action buttons cell
+            act_w = QWidget()
+            a_lay = QHBoxLayout(act_w)
+            a_lay.setContentsMargins(4, 2, 4, 2)
+            a_lay.setSpacing(6)
+
+            btn_lock = QPushButton("🔓 Открыть" if is_locked else "🔒 Блок")
+            btn_lock.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_lock.setFixedHeight(28)
+            btn_lock.clicked.connect(lambda _=False, s_id=sid, lk=is_locked: self._on_toggle_lock(s_id, lk))
+
+            btn_del = QPushButton("🗑 Удалить")
+            btn_del.setObjectName("DangerPrimary")
+            btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_del.setFixedHeight(28)
+            btn_del.clicked.connect(lambda _=False, s_id=sid, emp=s.get("employee", ""): self._on_delete_session(s_id, emp))
+
+            a_lay.addWidget(btn_lock)
+            a_lay.addWidget(btn_del)
+            self.tbl_sessions.setCellWidget(r, 7, act_w)
+            self.tbl_sessions.setRowHeight(r, 38)
+
+    def _on_toggle_lock(self, session_id: str, currently_locked: bool) -> None:
+        action = "unlock" if currently_locked else "lock"
+        self._start_worker(
+            control_engine.send_session_action,
+            lambda _r: self._refresh_branch_status(),
+            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            action,
+            session_id,
+            self._current_branch,
+        )
+
+    def _on_delete_session(self, session_id: str, employee: str) -> None:
+        ans = QMessageBox.question(
+            self,
+            "Удалить сеанс",
+            f"Удалить сеанс сотрудника «{employee}» из бота и очистить на его ПК?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._start_worker(
+            control_engine.send_session_action,
+            lambda _r: self._refresh_branch_status(),
+            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            "delete",
+            session_id,
+            self._current_branch,
+        )
+
+    # =========================================================================
+    # Force Upload All Active Sessions (Linear Progress Bar -> "Готово!")
+    # =========================================================================
+    def _on_force_upload_all(self) -> None:
+        if not self._current_branch:
+            return
+        self.progress_strip.setVisible(True)
+        self.progress_bar.setValue(10)
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #B91C1C;")
+        self.lbl_progress_msg.setText("Отправка команды массовой выгрузки на все ПК филиала...")
+        self.btn_force_upload.setEnabled(False)
+
+        def _ok(res: dict) -> None:
+            pending = int(res.get("pending_online") or 0)
+            if pending == 0:
+                self._finish_upload_progress("✅ Готово! Все сеансы филиала загружены в бот.")
+            else:
+                self._upload_poll_active = True
+                self._upload_poll_started = time.time()
+                self.progress_bar.setValue(25)
+                self.lbl_progress_msg.setText(f"Ожидание выгрузки активных ПК ({pending} шт.)...")
+                self._upload_timer.start()
+
+        def _err(e: str) -> None:
+            self.btn_force_upload.setEnabled(True)
+            self.lbl_progress_msg.setText(f"Ошибка выгрузки: {e}")
+
+        self._start_worker(
+            control_engine.send_session_action,
+            _ok,
+            _err,
+            "force_upload_all",
+            "",
+            self._current_branch,
+        )
+
+    def _poll_force_upload_progress(self) -> None:
+        if not self._upload_poll_active or not self._current_branch:
+            self._upload_timer.stop()
+            return
+
+        def _ok(data: dict) -> None:
+            self._render_branch_status(data)
+            summary = data.get("summary") or {}
+            tot = max(1, int(summary.get("total_sessions") or 1))
+            up = int(summary.get("uploaded_count") or 0)
+            pct = min(99, max(25, int((up / tot) * 100)))
+            self.progress_bar.setValue(pct)
+            self.lbl_progress_msg.setText(f"Загружено в бот: {up} из {tot} сеансов...")
+
+            elapsed = time.time() - self._upload_poll_started
+            if up >= tot or elapsed >= 18.0:
+                self._finish_upload_progress(f"✅ Готово! Загружено в бот: {up} из {tot} сеансов.")
+
+        self._start_worker(control_engine.fetch_branch_status, _ok, lambda _e: None, self._current_branch)
+
+    def _finish_upload_progress(self, msg: str) -> None:
+        self._upload_poll_active = False
+        self._upload_timer.stop()
+        self.progress_bar.setValue(100)
+        self.lbl_progress_msg.setStyleSheet("font-weight: 800; color: #15803D;")
+        self.lbl_progress_msg.setText(msg)
+        self.btn_force_upload.setEnabled(True)
+        self._refresh_branch_status()
+
+    # =========================================================================
+    # Close & Wipe ALL Sessions of Branch (Bot + All Child PCs)
+    # =========================================================================
+    def _on_close_all_branch(self) -> None:
+        if not self._current_branch:
+            return
+        ans = QMessageBox.warning(
+            self,
+            "Закрыть все сеансы филиала",
+            f"Вы уверены, что хотите ПОЛНОСТЬЮ закрыть и очистить все сеансы филиала {self._current_branch}?\n\n"
+            "• Все сеансы этого филиала будут удалены из Telegram-бота\n"
+            "• На всех ПК филиала активные сеансы автоматически закроются и очистятся",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+
+        def _ok(res: dict) -> None:
+            cnt = int(res.get("cleared_count") or 0)
+            self._refresh_branch_status()
+            QMessageBox.information(
+                self,
+                "Готово",
+                f"Все сеансы филиала {self._current_branch} закрыты и очищены ({cnt} шт.).\n"
+                "На всех терминалах сеансы автоматически закроются в течение 10 секунд.",
+            )
+
+        self._start_worker(
+            control_engine.send_session_action,
+            _ok,
+            lambda e: QMessageBox.critical(self, "Ошибка", str(e)),
+            "close_all_branch",
+            "",
+            self._current_branch,
+        )
+
+    # =========================================================================
+    # Live 1C Ostatka Comparison (10-Second Circular Sync Spinner)
+    # =========================================================================
+    def _on_load_ostatka(self) -> None:
+        path_str, _ = QFileDialog.getOpenFileName(
+            self, "Выберите файл остатков 1C (ostatka.xlsx)", "", "Excel (*.xlsx)"
+        )
+        if not path_str:
+            return
+        self.btn_load_ost.setEnabled(False)
+        self.lbl_ost_status.setText("Загрузка ostatka.xlsx...")
+
+        def _ok(ost_map: Dict[str, dict]) -> None:
+            self.btn_load_ost.setEnabled(True)
+            self._ostatka_map = ost_map
+            self.lbl_ost_status.setText(f"✅ Остатки 1C: {len(ost_map):,} поз.".replace(",", " "))
+            self.inp_lookup.setFocus()
+
+        def _err(e: str) -> None:
+            self.btn_load_ost.setEnabled(True)
+            self.lbl_ost_status.setText(f"Ошибка файла: {e}")
+
+        self._start_worker(control_engine.load_ostatka_xlsx, _ok, _err, Path(path_str))
+
+    def _on_start_live_lookup(self) -> None:
+        raw = control_engine.normalize_code(self.inp_lookup.text())
+        if not raw or not self._current_branch:
+            return
+        self._pending_lookup_query = raw
+        self._lookup_countdown_sec = 10
+        self.result_panel.setVisible(False)
+        self.spinner_panel.setVisible(True)
+        self.btn_check_item.setEnabled(False)
+        self.inp_lookup.setEnabled(False)
+        self.spinner.start(10)
+        self.lbl_spin_text.setText(
+            f"Формирование актуальных данных по коду «{raw}»... Синхронизация терминалов (10 с)"
+        )
+        self._lookup_timer.start()
+
+    def _on_lookup_tick(self) -> None:
+        self._lookup_countdown_sec -= 1
+        self.spinner.set_remaining(self._lookup_countdown_sec)
+        if self._lookup_countdown_sec > 0:
+            self.lbl_spin_text.setText(
+                f"Формирование актуальных данных по коду «{self._pending_lookup_query}»... ({self._lookup_countdown_sec} с)"
+            )
+            return
+
+        self._lookup_timer.stop()
+        self.lbl_spin_text.setText("Получение сводных данных с сервера...")
+
+        def _ok(res: dict) -> None:
+            self.spinner.stop()
+            self.spinner_panel.setVisible(False)
+            self.result_panel.setVisible(True)
+            self.btn_check_item.setEnabled(True)
+            self.inp_lookup.setEnabled(True)
+            self.inp_lookup.selectAll()
+            self.inp_lookup.setFocus()
+            self._render_lookup_result(res)
+
+        def _err(e: str) -> None:
+            self.spinner.stop()
+            self.spinner_panel.setVisible(False)
+            self.result_panel.setVisible(True)
+            self.btn_check_item.setEnabled(True)
+            self.inp_lookup.setEnabled(True)
+            QMessageBox.warning(self, "Ошибка сверки", str(e))
+
+        self._start_worker(
+            control_engine.fetch_live_lookup,
+            _ok,
+            _err,
+            self._current_branch,
+            self._pending_lookup_query,
+        )
+
+    def _render_lookup_result(self, res: dict) -> None:
+        q = res.get("query") or self._pending_lookup_query
+        bc = res.get("barcode") or ""
+        art = res.get("article") or ""
+        name = res.get("product_name") or ""
+
+        # Обогащаем из мастер-каталога или ostatka.xlsx
+        cat_rec = self._catalog_by_bc.get(bc) or self._catalog_by_bc.get(q) or self._catalog_by_art.get(q.lower())
+        if cat_rec:
+            bc = bc or cat_rec["barcode"]
+            art = art or cat_rec["article"]
+            name = name or cat_rec["name"]
+
+        ost_rec = self._ostatka_map.get(bc) or self._ostatka_map.get(q)
+        if not ost_rec and art:
+            for rec in self._ostatka_map.values():
+                if rec.get("article", "").lower() == art.lower():
+                    ost_rec = rec
+                    break
+        baza_qty = float(ost_rec["qty"]) if ost_rec else 0.0
+        if ost_rec and not name:
+            name = ost_rec.get("name") or ""
+
+        counted = float(res.get("total_counted") or 0.0)
+        diff = counted - baza_qty
+
+        title_parts = [name or "Товар не найден в каталоге"]
+        if bc:
+            title_parts.append(f"Штрихкод: {bc}")
+        if art:
+            title_parts.append(f"Артикул: {art}")
+        self.lbl_res_product.setText("  •  ".join(title_parts))
+
+        self.val_cmp_baza.setText(fmt_qty(baza_qty) if self._ostatka_map else "Не загруж.")
+        self.val_cmp_cnt.setText(fmt_qty(counted))
+        sign = "+" if diff > 0 else ""
+        self.val_cmp_diff.setText(f"{sign}{fmt_qty(diff)}" if self._ostatka_map else "—")
+        if not self._ostatka_map:
+            self.val_cmp_diff.setStyleSheet("font-size: 18pt; font-weight: 800; color: #64748B;")
+        elif abs(diff) < 1e-6:
+            self.val_cmp_diff.setStyleSheet("font-size: 18pt; font-weight: 800; color: #15803D;")
+        elif diff < 0:
+            self.val_cmp_diff.setStyleSheet("font-size: 18pt; font-weight: 800; color: #DC2626;")
+        else:
+            self.val_cmp_diff.setStyleSheet("font-size: 18pt; font-weight: 800; color: #1D4ED8;")
+
+        rows = res.get("rows") or []
+        self.tbl_lookup.setRowCount(len(rows))
+        for r, it in enumerate(rows):
+            vals = [
+                str(it.get("location") or "—"),
+                str(it.get("employee") or "—"),
+                str(it.get("department") or "—"),
+                fmt_qty(it.get("qty", 0)),
+                "✅ В боте" if it.get("is_uploaded") else "🟢 Живой эфир",
+            ]
+            for c, v in enumerate(vals):
+                cell = QTableWidgetItem(v)
+                if c == 3:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    f = cell.font()
+                    f.setBold(True)
+                    cell.setFont(f)
+                self.tbl_lookup.setItem(r, c, cell)
+            self.tbl_lookup.setRowHeight(r, 34)
+
+    # =========================================================================
+    # Theme, About Dialog & Single Instance Activation
+    # =========================================================================
+    def _toggle_dark_mode(self) -> None:
+        self._dark_mode = not self._dark_mode
+        prefs = control_engine.load_prefs()
+        prefs["dark_mode"] = self._dark_mode
+        control_engine.save_prefs(prefs)
+        self._apply_theme(self._dark_mode)
+
+    def _apply_theme(self, dark: bool) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
+        self.btn_theme.setText("☀️" if dark else "🌙")
+        self.spinner.set_dark_mode(dark)
+
+    def _show_about_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("О программе — InverScan Control")
+        dlg.setFixedWidth(400)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(24, 22, 24, 20)
+        lay.setSpacing(12)
+
+        lbl_t = QLabel(f"InverScan Control  v{APP_VERSION}")
+        lbl_t.setStyleSheet("font-size: 13pt; font-weight: 800; color: #DC2626;")
+        lbl_s = QLabel("Панель управления филиалом и живого контроля инвентаризации")
+        lbl_s.setWordWrap(True)
+        lbl_a = QLabel("Разработчик и автор проекта:\nСтарший аудитор — Джураев Сардор")
+        lbl_a.setStyleSheet("font-size: 10pt; font-weight: 700;")
+        lbl_ip = QLabel("© 2026 Джураев Сардор. Интеллектуальная собственность.")
+        lbl_ip.setStyleSheet("font-size: 8.5pt; color: #64748B;")
+
+        btn_ok = QPushButton("Закрыть")
+        btn_ok.setObjectName("DangerPrimary")
+        btn_ok.clicked.connect(dlg.accept)
+
+        lay.addWidget(lbl_t)
+        lay.addWidget(lbl_s)
+        lay.addWidget(lbl_a)
+        lay.addWidget(lbl_ip)
+        lay.addWidget(btn_ok, alignment=Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+
+    def activate_from_second_instance(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()
+
+
+def main() -> None:
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    app = QApplication(sys.argv)
+    app.setApplicationName("InverScan Control")
+    app.setApplicationVersion(APP_VERSION)
+    app.setStyle("Fusion")
+
+    probe = QLocalSocket()
+    probe.connectToServer(SINGLE_INSTANCE_KEY)
+    if probe.waitForConnected(250):
+        probe.write(b"ACTIVATE")
+        probe.flush()
+        probe.waitForBytesWritten(250)
+        probe.disconnectFromServer()
+        sys.exit(0)
+
+    QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
+    ipc = QLocalServer()
+    ipc.listen(SINGLE_INSTANCE_KEY)
+
+    win = InverScanControlWindow()
+
+    def _on_second() -> None:
+        while ipc.hasPendingConnections():
+            c = ipc.nextPendingConnection()
+            if c:
+                c.waitForReadyRead(100)
+                c.readAll()
+                c.close()
+                c.deleteLater()
+        win.activate_from_second_instance()
+
+    ipc.newConnection.connect(_on_second)
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

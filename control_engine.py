@@ -1,0 +1,247 @@
+import gzip
+import json
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+def _resolve_bundle_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
+
+BUNDLE_DIR = _resolve_bundle_dir()
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "InverScanControl"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+CATALOG_CACHE_PATH = DATA_DIR / "catalog_cache.tsv.gz"
+PREFS_PATH = DATA_DIR / "ui_prefs.json"
+
+_RU_TO_EN_TABLE = str.maketrans(
+    "йцукенгшщзхъфывапролджэячсмитьбюЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮёЁ",
+    "qwertyuiop[]asdfghjkl;'zxcvbnm,.QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>`~",
+)
+
+
+def normalize_code(raw: str) -> str:
+    txt = re.sub(r"\s+", "", str(raw or "")).strip()
+    if txt and re.search(r"[А-Яа-яЁё]", txt):
+        return txt.translate(_RU_TO_EN_TABLE)
+    return txt
+
+
+def clean_barcode(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (int, float)):
+        if isinstance(val, float) and val.is_integer():
+            return str(int(val))
+        return str(val).strip()
+    s = str(val).strip()
+    if s.endswith(".0") and s[:-2].isdigit():
+        return s[:-2]
+    return re.sub(r"\s+", "", s)
+
+
+def to_float(val, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
+def load_config() -> dict:
+    p = BUNDLE_DIR / "config.json"
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {
+        "branches": [f"S{i:02d}" for i in range(1, 22)],
+        "cloud_base_url": "https://inverscan-bot.onrender.com",
+        "upload_secret": "INVER_SECRET_2026",
+    }
+
+
+def load_prefs() -> dict:
+    if PREFS_PATH.exists():
+        try:
+            return json.loads(PREFS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"dark_mode": False}
+
+
+def save_prefs(prefs: dict) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        PREFS_PATH.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _api_get(path: str, timeout: int = 12) -> dict:
+    cfg = load_config()
+    base = str(cfg.get("cloud_base_url") or "https://inverscan-bot.onrender.com").rstrip("/")
+    req = urllib.request.Request(f"{base}{path}", method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _api_post(path: str, payload: dict, timeout: int = 15) -> dict:
+    cfg = load_config()
+    base = str(cfg.get("cloud_base_url") or "https://inverscan-bot.onrender.com").rstrip("/")
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Upload-Secret": str(cfg.get("upload_secret") or ""),
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_branches() -> List[str]:
+    try:
+        data = _api_get("/api/branches", timeout=10)
+        brs = data.get("branches") or []
+        if brs:
+            return [str(x) for x in brs]
+    except Exception:
+        pass
+    return list(load_config().get("branches") or [f"S{i:02d}" for i in range(1, 22)])
+
+
+def fetch_branch_status(branch: str) -> dict:
+    qs = urllib.parse.urlencode({"branch": branch})
+    return _api_get(f"/api/admin/branch-status?{qs}", timeout=10)
+
+
+def send_session_action(action: str, session_id: str = "", branch: str = "") -> dict:
+    return _api_post(
+        "/api/admin/session-action",
+        {"action": action, "session_id": session_id, "branch": branch},
+        timeout=20,
+    )
+
+
+def fetch_live_lookup(branch: str, query: str) -> dict:
+    qs = urllib.parse.urlencode({"branch": branch, "query": normalize_code(query)})
+    return _api_get(f"/api/admin/live-lookup?{qs}", timeout=12)
+
+
+def sync_catalog_cache() -> Tuple[Dict[str, dict], Dict[str, dict], int]:
+    """Скачивает и кеширует мастер-базу из бота для мгновенного отображения наименований."""
+    cfg = load_config()
+    base = str(cfg.get("cloud_base_url") or "https://inverscan-bot.onrender.com").rstrip("/")
+    try:
+        req = urllib.request.Request(f"{base}/api/catalog/download", method="GET")
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw_gz = resp.read()
+        if raw_gz:
+            CATALOG_CACHE_PATH.write_bytes(raw_gz)
+    except Exception:
+        pass
+    return load_catalog_cache()
+
+
+def load_catalog_cache() -> Tuple[Dict[str, dict], Dict[str, dict], int]:
+    by_bc: Dict[str, dict] = {}
+    by_art: Dict[str, dict] = {}
+    if not CATALOG_CACHE_PATH.exists():
+        return by_bc, by_art, 0
+    try:
+        raw = gzip.decompress(CATALOG_CACHE_PATH.read_bytes()).decode("utf-8", errors="ignore")
+        for line in raw.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 3:
+                continue
+            bc = clean_barcode(parts[0])
+            art = parts[1].strip()
+            name = parts[2].strip()
+            dept = parts[3].strip() if len(parts) > 3 else ""
+            if not bc:
+                continue
+            rec = {"barcode": bc, "article": art, "name": name, "department": dept}
+            by_bc[bc] = rec
+            if art:
+                by_art[art.lower()] = rec
+    except Exception:
+        pass
+    return by_bc, by_art, len(by_bc)
+
+
+def load_ostatka_xlsx(path: Path) -> Dict[str, dict]:
+    """
+    Читает файл остатков из 1C (.xlsx): столбцы Штрихкод | Кол-во (+ опционально Артикул, Наименование).
+    Возвращает словарь: barcode -> {"barcode": ..., "qty": float, "article": ..., "name": ...}
+    """
+    from openpyxl import load_workbook
+
+    wb = load_workbook(path, read_only=True, data_only=True)
+    ws = wb.active
+    rows_iter = ws.iter_rows(values_only=True)
+
+    bc_col = 0
+    qty_col = 1
+    art_col: Optional[int] = None
+    name_col: Optional[int] = None
+    header_found = False
+
+    first_rows = []
+    for _ in range(15):
+        try:
+            r = next(rows_iter)
+        except StopIteration:
+            break
+        first_rows.append(r)
+        lowered = [str(c or "").strip().lower() for c in r]
+        if any("штрих" in c or "barcode" in c for c in lowered):
+            header_found = True
+            for idx, c in enumerate(lowered):
+                if "штрих" in c or "barcode" in c:
+                    bc_col = idx
+                elif any(k in c for k in ("кол", "остат", "база", "qty", "колич")):
+                    qty_col = idx
+                elif "артикул" in c or "article" in c:
+                    art_col = idx
+                elif "наимен" in c or "товар" in c or "name" in c:
+                    name_col = idx
+            first_rows = []
+            break
+
+    result: Dict[str, dict] = {}
+
+    def _consume(row_vals):
+        if not row_vals or len(row_vals) <= max(bc_col, qty_col):
+            return
+        bc = clean_barcode(row_vals[bc_col])
+        if not bc or bc.lower() in ("штрихкод", "barcode", "итого"):
+            return
+        qty = to_float(row_vals[qty_col], 0.0)
+        art = str(row_vals[art_col] or "").strip() if (art_col is not None and len(row_vals) > art_col) else ""
+        nm = str(row_vals[name_col] or "").strip() if (name_col is not None and len(row_vals) > name_col) else ""
+        if bc in result:
+            result[bc]["qty"] += qty
+        else:
+            result[bc] = {"barcode": bc, "qty": qty, "article": art, "name": nm}
+
+    for r in first_rows:
+        _consume(r)
+    for r in rows_iter:
+        _consume(r)
+    wb.close()
+    return result
