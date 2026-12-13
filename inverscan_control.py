@@ -409,9 +409,10 @@ class InverScanControlWindow(QMainWindow):
         self._upload_timer.timeout.connect(self._poll_force_upload_progress)
 
         # 1s countdown timer for 10-second live ostatka lookup sync
+        self._lookup_refresh_in_progress: bool = False
         self._lookup_timer = QTimer(self)
-        self._lookup_timer.setInterval(1_000)
-        self._lookup_timer.timeout.connect(self._on_lookup_tick)
+        self._lookup_timer.setInterval(10_000)
+        self._lookup_timer.timeout.connect(self._refresh_active_lookup)
 
         self._load_initial_data()
 
@@ -592,7 +593,7 @@ class InverScanControlWindow(QMainWindow):
         lay.setSpacing(12)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_live_tab(), "📡 Живой контроль (10 сек)")
+        self.tabs.addTab(self._build_live_tab(), "📡 Живой контроль")
         self.tabs.addTab(self._build_lookup_tab(), "⚖️ Живая сверка с 1C Остатками")
         lay.addWidget(self.tabs, 1)
         return page
@@ -701,7 +702,7 @@ class InverScanControlWindow(QMainWindow):
         self.inp_lookup.setPlaceholderText("Проверка одного товара в эфире: введите или сканируйте Штрихкод / Артикул...")
         self.inp_lookup.returnPressed.connect(self._on_start_live_lookup)
 
-        self.btn_check_item = QPushButton("🔍 Проверить в эфире (10 сек)")
+        self.btn_check_item = QPushButton("🔍 Проверить в эфире")
         self.btn_check_item.setObjectName("DangerPrimary")
         self.btn_check_item.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check_item.clicked.connect(self._on_start_live_lookup)
@@ -710,30 +711,20 @@ class InverScanControlWindow(QMainWindow):
         lookup_row.addWidget(self.btn_check_item)
         lay.addLayout(lookup_row)
 
-        # Spinner Panel (shown during 10-second live sync)
-        self.spinner_panel = QFrame()
-        self.spinner_panel.setObjectName("Card")
-        self.spinner_panel.setVisible(False)
-        sp_lay = QVBoxLayout(self.spinner_panel)
-        sp_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sp_lay.setContentsMargins(24, 36, 24, 36)
-        sp_lay.setSpacing(14)
-        self.spinner = CircularSyncSpinner()
-        self.lbl_spin_text = QLabel("Формирование данных... Синхронизация со всеми терминалами (10 сек)")
-        self.lbl_spin_text.setStyleSheet("font-size: 11.5pt; font-weight: 700; color: #DC2626;")
-        sp_lay.addWidget(self.spinner, alignment=Qt.AlignmentFlag.AlignCenter)
-        sp_lay.addWidget(self.lbl_spin_text, alignment=Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.spinner_panel)
-
-        # Result Panel
+        # Result Panel (instant live lookup + live auto-refresh)
         self.result_panel = QWidget()
         res_lay = QVBoxLayout(self.result_panel)
         res_lay.setContentsMargins(0, 0, 0, 0)
         res_lay.setSpacing(12)
 
+        hdr_res_row = QHBoxLayout()
         self.lbl_res_product = QLabel("Введите штрихкод или артикул для живой сверки с остатками 1C")
         self.lbl_res_product.setStyleSheet("font-size: 12pt; font-weight: 800;")
-        res_lay.addWidget(self.lbl_res_product)
+        self.lbl_lookup_live = QLabel("")
+        self.lbl_lookup_live.setStyleSheet("color: #15803D; font-size: 8.5pt; font-weight: 700;")
+        hdr_res_row.addWidget(self.lbl_res_product, 1)
+        hdr_res_row.addWidget(self.lbl_lookup_live)
+        res_lay.addLayout(hdr_res_row)
 
         # 3 Comparison KPI Cards
         cmp_row = QHBoxLayout()
@@ -758,6 +749,19 @@ class InverScanControlWindow(QMainWindow):
         lh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         lh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         res_lay.addWidget(self.tbl_lookup, 1)
+
+        done_row = QHBoxLayout()
+        done_row.addStretch(1)
+        self.btn_lookup_done = QPushButton("✅ Готово")
+        self.btn_lookup_done.setObjectName("DangerPrimary")
+        self.btn_lookup_done.setMinimumWidth(160)
+        self.btn_lookup_done.setMinimumHeight(36)
+        self.btn_lookup_done.setEnabled(False)
+        self.btn_lookup_done.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_lookup_done.setToolTip("Очистить штрихкод и сбросить результат проверки")
+        self.btn_lookup_done.clicked.connect(self._on_lookup_done)
+        done_row.addWidget(self.btn_lookup_done)
+        res_lay.addLayout(done_row)
 
         lay.addWidget(self.result_panel, 1)
         return w
@@ -803,11 +807,7 @@ class InverScanControlWindow(QMainWindow):
         self._ostatka_meta = None
         self.btn_run_sverka.setEnabled(False)
         self.lbl_ost_status.setText(f"Проверка остатков для {br}...")
-        self.tbl_lookup.setRowCount(0)
-        self.val_cmp_baza.setText("—")
-        self.val_cmp_cnt.setText("—")
-        self.val_cmp_diff.setText("—")
-        self.lbl_res_product.setText(f"Филиал {br}: введите штрихкод или артикул для живой сверки")
+        self._on_lookup_done(focus_input=False)
         self._load_saved_branch_ostatka(br)
         self._refresh_branch_status()
         self._poll_timer.start()
@@ -851,7 +851,7 @@ class InverScanControlWindow(QMainWindow):
         self.val_qty.setText(fmt_qty(summary.get("total_qty", 0)))
         self.val_rows.setText(fmt_qty(summary.get("total_rows", 0)))
         self.val_uploaded.setText(f"{summary.get('uploaded_count', 0)} / {summary.get('total_sessions', 0)}")
-        self.lbl_last_sync.setText(f"Обновлено: {time.strftime('%H:%M:%S')} (авто каждые 10 сек)")
+        self.lbl_last_sync.setText(f"Обновлено: {time.strftime('%H:%M:%S')} • Живой эфир")
 
         self.tbl_sessions.setRowCount(len(sessions))
         state_labels = {
@@ -1032,7 +1032,7 @@ class InverScanControlWindow(QMainWindow):
                 self,
                 "Готово",
                 f"Все сеансы филиала {self._current_branch} закрыты и очищены ({cnt} шт.).\n"
-                "На всех терминалах сеансы автоматически закроются в течение 10 секунд.",
+                "На всех терминалах сеансы автоматически закроются.",
             )
 
         self._start_worker(
@@ -1184,54 +1184,79 @@ class InverScanControlWindow(QMainWindow):
         if not raw or not self._current_branch:
             return
         self._pending_lookup_query = raw
-        self._lookup_countdown_sec = 10
-        self.result_panel.setVisible(False)
-        self.spinner_panel.setVisible(True)
-        self.btn_check_item.setEnabled(False)
-        self.inp_lookup.setEnabled(False)
-        self.spinner.start(10)
-        self.lbl_spin_text.setText(
-            f"Формирование актуальных данных по коду «{raw}»... Синхронизация терминалов (10 с)"
-        )
-        self._lookup_timer.start()
-
-    def _on_lookup_tick(self) -> None:
-        self._lookup_countdown_sec -= 1
-        self.spinner.set_remaining(self._lookup_countdown_sec)
-        if self._lookup_countdown_sec > 0:
-            self.lbl_spin_text.setText(
-                f"Формирование актуальных данных по коду «{self._pending_lookup_query}»... ({self._lookup_countdown_sec} с)"
-            )
-            return
-
         self._lookup_timer.stop()
-        self.lbl_spin_text.setText("Получение сводных данных с сервера...")
+        self.btn_check_item.setEnabled(False)
+        self.btn_check_item.setText("⏳ Поиск...")
+        self.lbl_lookup_live.setText("Загрузка...")
+        br = self._current_branch
 
         def _ok(res: dict) -> None:
-            self.spinner.stop()
-            self.spinner_panel.setVisible(False)
-            self.result_panel.setVisible(True)
             self.btn_check_item.setEnabled(True)
-            self.inp_lookup.setEnabled(True)
-            self.inp_lookup.selectAll()
-            self.inp_lookup.setFocus()
+            self.btn_check_item.setText("🔍 Проверить в эфире")
+            if self._current_branch != br or self._pending_lookup_query != raw:
+                return
             self._render_lookup_result(res)
+            self.lbl_lookup_live.setText(f"🟢 Живой эфир • {time.strftime('%H:%M:%S')}")
+            self.btn_lookup_done.setEnabled(True)
+            self._lookup_timer.start()
 
         def _err(e: str) -> None:
-            self.spinner.stop()
-            self.spinner_panel.setVisible(False)
-            self.result_panel.setVisible(True)
             self.btn_check_item.setEnabled(True)
-            self.inp_lookup.setEnabled(True)
+            self.btn_check_item.setText("🔍 Проверить в эфире")
+            self.lbl_lookup_live.setText("")
             QMessageBox.warning(self, "Ошибка сверки", str(e))
 
         self._start_worker(
             control_engine.fetch_live_lookup,
             _ok,
             _err,
-            self._current_branch,
-            self._pending_lookup_query,
+            br,
+            raw,
         )
+
+    def _refresh_active_lookup(self) -> None:
+        if (
+            not self._pending_lookup_query
+            or not self._current_branch
+            or self._lookup_refresh_in_progress
+        ):
+            return
+        br = self._current_branch
+        q = self._pending_lookup_query
+        self._lookup_refresh_in_progress = True
+
+        def _ok(res: dict) -> None:
+            self._lookup_refresh_in_progress = False
+            if self._current_branch != br or self._pending_lookup_query != q:
+                return
+            self._render_lookup_result(res)
+            self.lbl_lookup_live.setText(f"🟢 Живой эфир • {time.strftime('%H:%M:%S')}")
+
+        def _err(_e: str) -> None:
+            self._lookup_refresh_in_progress = False
+
+        self._start_worker(control_engine.fetch_live_lookup, _ok, _err, br, q)
+
+    def _on_lookup_done(self, _checked: bool = False, focus_input: bool = True) -> None:
+        self._lookup_timer.stop()
+        self._lookup_refresh_in_progress = False
+        self._pending_lookup_query = ""
+        self.inp_lookup.clear()
+        self.tbl_lookup.setRowCount(0)
+        self.val_cmp_baza.setText("0")
+        self.val_cmp_cnt.setText("0")
+        self.val_cmp_diff.setText("0")
+        self.val_cmp_diff.setStyleSheet("font-size: 18pt; font-weight: 800;")
+        self.lbl_lookup_live.setText("")
+        br = self._current_branch
+        self.lbl_res_product.setText(
+            f"Филиал {br}: введите штрихкод или артикул для живой сверки"
+            if br
+            else "Введите штрихкод или артикул для живой сверки с остатками 1C"
+        )
+        self.btn_lookup_done.setEnabled(False)
+        if focus_input:
+            self.inp_lookup.setFocus()
 
     def _render_lookup_result(self, res: dict) -> None:
         q = res.get("query") or self._pending_lookup_query
@@ -1314,7 +1339,6 @@ class InverScanControlWindow(QMainWindow):
         if app is not None:
             app.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
         self.btn_theme.setText("☀️" if dark else "🌙")
-        self.spinner.set_dark_mode(dark)
 
     def _show_about_dialog(self) -> None:
         dlg = QDialog(self)
