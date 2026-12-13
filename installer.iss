@@ -1,17 +1,20 @@
 [Setup]
 AppId={{8F3D9E21-4B6A-4E77-9C12-55B81A3D9101}
 AppName=InverScan Control
-AppVersion=1.2.2
+AppVersion=1.3.1
 AppPublisher=Старший аудитор — Джураев Сардор
 DefaultDirName={autopf}\InverScanControl
 DefaultGroupName=InverScan Control
 OutputDir=dist_installer
-OutputBaseFilename=InverScanControl_Setup_v1.2.2
+OutputBaseFilename=InverScanControl_Setup_v1.3.1
 SetupIconFile=assets\inverscan_control.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 PrivilegesRequired=lowest
+UninstallDisplayIcon={app}\InverScanControl.exe
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"

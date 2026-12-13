@@ -141,15 +141,21 @@ def _api_post(path: str, payload: dict, timeout: int = 15) -> dict:
         raise RuntimeError(f"Ошибка сервера ({e.code})") from None
 
 
-def fetch_branches() -> List[str]:
+def fetch_branches_with_status() -> Tuple[List[str], set]:
     try:
         data = _api_get("/api/branches", timeout=10)
-        brs = data.get("branches") or []
+        brs = [str(x) for x in (data.get("branches") or [])]
+        opn = {str(x) for x in (data.get("open_branches") or [])}
         if brs:
-            return [str(x) for x in brs]
+            return brs, opn
     except Exception:
         pass
-    return list(load_config().get("branches") or [f"S{i:02d}" for i in range(1, 22)])
+    return list(load_config().get("branches") or [f"S{i:02d}" for i in range(1, 22)]), set()
+
+
+def fetch_branches() -> List[str]:
+    brs, _opn = fetch_branches_with_status()
+    return brs
 
 
 def fetch_branch_status(branch: str) -> dict:
@@ -157,10 +163,10 @@ def fetch_branch_status(branch: str) -> dict:
     return _api_get(f"/api/admin/branch-status?{qs}", timeout=10)
 
 
-def send_session_action(action: str, session_id: str = "", branch: str = "") -> dict:
+def send_session_action(action: str, session_id: str = "", branch: str = "", pin: str = "") -> dict:
     return _api_post(
         "/api/admin/session-action",
-        {"action": action, "session_id": session_id, "branch": branch},
+        {"action": action, "session_id": session_id, "branch": branch, "pin": pin},
         timeout=20,
     )
 

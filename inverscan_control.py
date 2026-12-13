@@ -3,8 +3,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QRectF, QRegularExpression, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.3.1"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -628,6 +628,87 @@ QProgressBar::chunk { background: #DC2626; border-radius: 5px; }
 # =============================================================================
 # Main Window: InverScan Control (Parent / Senior Auditor Dashboard)
 # =============================================================================
+class PinDialog(QDialog):
+    """Диалог установки или проверки 4-значного PIN-кода филиала."""
+
+    def __init__(self, parent, branch: str, mode: str = "verify", action_text: str = "") -> None:
+        super().__init__(parent)
+        self._mode = mode
+        self.setModal(True)
+        self.setFixedWidth(400)
+
+        is_create = mode == "create"
+        self.setWindowTitle(
+            "Открытие инвентаризации — PIN-код" if is_create else "Подтверждение PIN-кода"
+        )
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 20)
+        lay.setSpacing(12)
+
+        lbl_title = QLabel(
+            f"🔐 Открыть филиал «{branch}»" if is_create else f"🔐 Требуется PIN-код ({branch})"
+        )
+        lbl_title.setStyleSheet("font-size: 12pt; font-weight: 800; color: #DC2626;")
+        lay.addWidget(lbl_title)
+
+        if is_create:
+            desc = (
+                "В этом филиале инвентаризация ещё не открыта.\n"
+                "Установите PIN-код (от 1 до 4 цифр), чтобы открыть доступ "
+                "для терминалов InverScan и защитить сеансы от удаления:"
+            )
+        else:
+            desc = action_text or f"Введите PIN-код филиала «{branch}» (1–4 цифры):"
+        lbl_desc = QLabel(desc)
+        lbl_desc.setWordWrap(True)
+        lbl_desc.setStyleSheet("font-size: 9.5pt;")
+        lay.addWidget(lbl_desc)
+
+        self.inp_pin = QLineEdit()
+        self.inp_pin.setMaxLength(4)
+        self.inp_pin.setValidator(QRegularExpressionValidator(QRegularExpression(r"^\d{0,4}$")))
+        self.inp_pin.setEchoMode(QLineEdit.EchoMode.Password)
+        self.inp_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.inp_pin.setPlaceholderText("••••")
+        self.inp_pin.setMinimumHeight(46)
+        self.inp_pin.setStyleSheet(
+            "font-size: 18pt; font-weight: 800; letter-spacing: 8px; padding: 4px 12px;"
+        )
+        self.inp_pin.textChanged.connect(self._on_text_changed)
+        lay.addWidget(self.inp_pin)
+
+        self.chk_show = QCheckBox("Показать PIN-код")
+        self.chk_show.toggled.connect(
+            lambda checked: self.inp_pin.setEchoMode(
+                QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+            )
+        )
+        lay.addWidget(self.chk_show)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        btn_cancel = QPushButton("Отмена")
+        btn_cancel.clicked.connect(self.reject)
+        self.btn_ok = QPushButton("Открыть филиал" if is_create else "Подтвердить")
+        self.btn_ok.setObjectName("DangerPrimary")
+        self.btn_ok.setEnabled(False)
+        self.btn_ok.setDefault(True)
+        self.btn_ok.clicked.connect(self.accept)
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(self.btn_ok)
+        lay.addLayout(btn_row)
+
+        self.inp_pin.setFocus()
+
+    def _on_text_changed(self, text: str) -> None:
+        t = text.strip()
+        self.btn_ok.setEnabled(1 <= len(t) <= 4 and t.isdigit())
+
+    def pin_code(self) -> str:
+        return self.inp_pin.text().strip()
+
+
 class InverScanControlWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -1072,13 +1153,25 @@ class InverScanControlWindow(QMainWindow):
     # =========================================================================
     # Data Loading & Navigation
     # =========================================================================
-    def _load_initial_data(self) -> None:
-        def _ok_br(branches: List[str]) -> None:
-            self.cmb_branch.clear()
-            for b in branches:
-                self.cmb_branch.addItem(b, b)
+    def _refresh_branches_dropdown(self) -> None:
+        cur_br = self.cmb_branch.currentData() or ""
 
-        self._start_worker(control_engine.fetch_branches, _ok_br, lambda _e: None)
+        def _ok_br(res) -> None:
+            branches, open_set = res
+            self.cmb_branch.clear()
+            sel_idx = 0
+            for idx, b in enumerate(branches):
+                label = f"{b}  •  🟢 Открыт" if b in open_set else b
+                self.cmb_branch.addItem(label, b)
+                if b == cur_br:
+                    sel_idx = idx
+            if branches:
+                self.cmb_branch.setCurrentIndex(sel_idx)
+
+        self._start_worker(control_engine.fetch_branches_with_status, _ok_br, lambda _e: None)
+
+    def _load_initial_data(self) -> None:
+        self._refresh_branches_dropdown()
 
         def _ok_cat(res) -> None:
             by_bc, by_art, cnt = res
@@ -1096,6 +1189,57 @@ class InverScanControlWindow(QMainWindow):
         br = self.cmb_branch.currentData() or self.cmb_branch.currentText().strip()
         if not br:
             return
+        self.btn_enter_branch.setEnabled(False)
+        self.btn_enter_branch.setText("Проверка статуса...")
+
+        def _restore_btn() -> None:
+            self.btn_enter_branch.setEnabled(True)
+            self.btn_enter_branch.setText("Открыть контроль филиала →")
+
+        def _on_status(data: dict) -> None:
+            _restore_btn()
+            pin_set = bool(data.get("pin_set"))
+            has_sessions = bool(data.get("sessions"))
+            if pin_set or has_sessions:
+                self._open_branch_dashboard(br)
+                return
+
+            dlg = PinDialog(self, branch=br, mode="create")
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            pin = dlg.pin_code()
+            self.btn_enter_branch.setEnabled(False)
+            self.btn_enter_branch.setText("Открытие филиала...")
+
+            def _pin_ok(_res: dict) -> None:
+                _restore_btn()
+                self._open_branch_dashboard(br)
+
+            def _pin_err(err: str) -> None:
+                _restore_btn()
+                QMessageBox.critical(self, "Ошибка", str(err))
+
+            self._start_worker(
+                control_engine.send_session_action,
+                _pin_ok,
+                _pin_err,
+                "set_branch_pin",
+                "",
+                br,
+                pin,
+            )
+
+        def _on_err(err: str) -> None:
+            _restore_btn()
+            QMessageBox.warning(
+                self,
+                "Ошибка связи",
+                f"Не удалось проверить статус филиала «{br}»:\n{err}",
+            )
+
+        self._start_worker(control_engine.fetch_branch_status, _on_status, _on_err, br)
+
+    def _open_branch_dashboard(self, br: str) -> None:
         self._current_branch = br
         self.lbl_branch_pill.setText(f"🏢 {br}")
         self.lbl_branch_pill.setVisible(True)
@@ -1131,6 +1275,7 @@ class InverScanControlWindow(QMainWindow):
         self.btn_close_all.setVisible(False)
         self.progress_strip.setVisible(False)
         self.stack.setCurrentWidget(self.page_select)
+        self._refresh_branches_dropdown()
 
     # =========================================================================
     # Live 10s Branch Monitor & Session Actions
@@ -1437,13 +1582,23 @@ class InverScanControlWindow(QMainWindow):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
+        dlg = PinDialog(
+            self,
+            branch=self._current_branch,
+            mode="verify",
+            action_text=f"Введите PIN-код филиала «{self._current_branch}» (1–4 цифры), чтобы удалить сеанс сотрудника «{employee}»:",
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        pin = dlg.pin_code()
         self._start_worker(
             control_engine.send_session_action,
             lambda _r: self._refresh_branch_status(),
-            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
             "delete",
             session_id,
             self._current_branch,
+            pin,
         )
 
     # =========================================================================
@@ -1528,24 +1683,38 @@ class InverScanControlWindow(QMainWindow):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
+        dlg = PinDialog(
+            self,
+            branch=self._current_branch,
+            mode="verify",
+            action_text=(
+                f"Введите PIN-код филиала «{self._current_branch}» (1–4 цифры), чтобы закрыть все сеансы "
+                "и заблокировать запуск новых пересчётов до следующей инвентаризации:"
+            ),
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        pin = dlg.pin_code()
+        br_name = self._current_branch
 
         def _ok(res: dict) -> None:
             cnt = int(res.get("cleared_count") or 0)
-            self._refresh_branch_status()
             QMessageBox.information(
                 self,
                 "Готово",
-                f"Все сеансы филиала {self._current_branch} закрыты и очищены ({cnt} шт.).\n"
-                "На всех терминалах сеансы автоматически закроются.",
+                f"Все сеансы филиала {br_name} закрыты и очищены ({cnt} шт.).\n"
+                "Доступ филиала для терминалов InverScan снова закрыт.",
             )
+            self._go_branch_select()
 
         self._start_worker(
             control_engine.send_session_action,
             _ok,
-            lambda e: QMessageBox.critical(self, "Ошибка", str(e)),
+            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
             "close_all_branch",
             "",
-            self._current_branch,
+            br_name,
+            pin,
         )
 
     # =========================================================================
@@ -1860,10 +2029,8 @@ class InverScanControlWindow(QMainWindow):
         lbl_t.setStyleSheet("font-size: 13pt; font-weight: 800; color: #DC2626;")
         lbl_s = QLabel("Панель управления филиалом и живого контроля инвентаризации")
         lbl_s.setWordWrap(True)
-        lbl_a = QLabel("Разработчик и автор проекта:\nСтарший аудитор — Джураев Сардор")
-        lbl_a.setStyleSheet("font-size: 10pt; font-weight: 700;")
-        lbl_ip = QLabel("© 2026 Джураев Сардор. Интеллектуальная собственность.")
-        lbl_ip.setStyleSheet("font-size: 8.5pt; color: #64748B;")
+        lbl_a = QLabel("Автор: Джураев Сардор  •  © 2026")
+        lbl_a.setStyleSheet("font-size: 8pt; color: #64748B;")
 
         btn_ok = QPushButton("Закрыть")
         btn_ok.setObjectName("DangerPrimary")
@@ -1871,8 +2038,8 @@ class InverScanControlWindow(QMainWindow):
 
         lay.addWidget(lbl_t)
         lay.addWidget(lbl_s)
+        lay.addSpacing(4)
         lay.addWidget(lbl_a)
-        lay.addWidget(lbl_ip)
         lay.addWidget(btn_ok, alignment=Qt.AlignmentFlag.AlignRight)
         dlg.exec()
 
