@@ -355,3 +355,35 @@ def run_branch_reconcile(branch: str, ostatka_bytes: bytes, target_dept: str = "
     if not b64:
         raise RuntimeError(data.get("error") or "Сервер не вернул файл сверки.")
     return base64.b64decode(b64), str(data.get("filename") or f"Sverka_{branch}.xlsx"), (data.get("stats") or {})
+
+
+def send_admin_message(message: str, branch: str, session_id: str = "") -> dict:
+    """Отправляет мгновенное сообщение на 1 ПК (session_id) или на все ПК филиала."""
+    return _api_post(
+        "/api/admin/session-action",
+        {
+            "action": "send_msg",
+            "session_id": session_id,
+            "branch": branch,
+            "message": message.strip(),
+        },
+        timeout=12,
+    )
+
+
+def fetch_session_items(session_id: str) -> dict:
+    """Получает все отсканированные позиции конкретного сеанса (живой просмотр)."""
+    q = urllib.parse.urlencode({"session_id": session_id})
+    return _api_get(f"/api/admin/session-items?{q}", timeout=20)
+
+
+def fetch_shelf_map(branch: str) -> dict:
+    """Получает карту стеллажей филиала (завершено / в работе / пропущено)."""
+    q = urllib.parse.urlencode({"branch": branch})
+    return _api_get(f"/api/admin/shelf-map?{q}", timeout=20)
+
+
+def fetch_location_items(branch: str, loc: str) -> dict:
+    """Получает список всех товаров, отсканированных на конкретном стеллаже."""
+    q = urllib.parse.urlencode({"branch": branch, "loc": loc})
+    return _api_get(f"/api/admin/location-items?{q}", timeout=20)

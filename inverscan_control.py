@@ -4,13 +4,17 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
+    QGridLayout,
+    QInputDialog,
+    QScrollArea,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -31,7 +35,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -43,6 +47,216 @@ def fmt_qty(val: float) -> str:
     if abs(v - round(v)) < 1e-6:
         return f"{int(round(v)):,}".replace(",", " ")
     return f"{v:,.2f}".replace(",", " ")
+
+
+def fmt_ago(sec: int) -> str:
+    if sec < 0 or sec >= 9000:
+        return "—"
+    if sec < 60:
+        return f"{sec} с назад"
+    mins = sec // 60
+    if mins < 60:
+        return f"{mins} мин назад"
+    hrs = mins // 60
+    return f"{hrs} ч {mins % 60} мин"
+
+
+class SessionItemsDialog(QDialog):
+    """Живой просмотр всех отсканированных товаров конкретного сотрудника."""
+
+    def __init__(self, parent: QWidget, session_id: str, employee: str, shelf: str) -> None:
+        super().__init__(parent)
+        self._sid = session_id
+        self._items: List[dict] = []
+        self._workers: List[WorkerThread] = []
+        self.setWindowTitle(f"👁 Сеанс: {employee} ({shelf})")
+        self.resize(960, 580)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        self.lbl_info = QLabel(f"Загрузка данных сотрудника {employee}...")
+        self.lbl_info.setStyleSheet("font-size: 10.5pt; font-weight: 700;")
+        self.inp_filter = QLineEdit()
+        self.inp_filter.setPlaceholderText("Поиск по штрихкоду, артикулу, названию, локации...")
+        self.inp_filter.setMinimumWidth(280)
+        self.inp_filter.textChanged.connect(self._render_filtered)
+        self.chk_unk = QCheckBox("Только неизв.")
+        self.chk_unk.toggled.connect(self._render_filtered)
+        self.btn_ref = QPushButton("↻ Обновить")
+        self.btn_ref.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_ref.clicked.connect(self._load)
+        top.addWidget(self.lbl_info, 1)
+        top.addWidget(self.inp_filter)
+        top.addWidget(self.chk_unk)
+        top.addWidget(self.btn_ref)
+        lay.addLayout(top)
+
+        self.tbl = QTableWidget(0, 7)
+        self.tbl.setHorizontalHeaderLabels(["Локация", "Штрихкод", "Артикул", "Наименование", "Отдел", "Кол-во", "Статус"])
+        self.tbl.setAlternatingRowColors(True)
+        self.tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl.verticalHeader().setVisible(False)
+        h = self.tbl.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.tbl, 1)
+
+        btn_close = QPushButton("Закрыть")
+        btn_close.setFixedWidth(120)
+        btn_close.clicked.connect(self.accept)
+        lay.addWidget(btn_close, alignment=Qt.AlignmentFlag.AlignRight)
+
+        self._load()
+
+    def _load(self) -> None:
+        self.btn_ref.setEnabled(False)
+        w = WorkerThread(control_engine.fetch_session_items, self._sid)
+        self._workers.append(w)
+
+        def _ok(data: dict) -> None:
+            self.btn_ref.setEnabled(True)
+            sess = data.get("session") or {}
+            self._items = data.get("items") or []
+            emp = sess.get("employee") or "—"
+            tot = fmt_qty(sess.get("total_qty", sum(float(x.get("quantity") or 0) for x in self._items)))
+            unk = sess.get("unknown_rows", sum(1 for x in self._items if not x.get("is_known")))
+            self.lbl_info.setText(f"👤 {emp}  •  Строк: {len(self._items)}  •  Всего: {tot} шт.  •  Неизв.: {unk}")
+            self._render_filtered()
+
+        def _err(e: str) -> None:
+            self.btn_ref.setEnabled(True)
+            self.lbl_info.setText(f"Ошибка: {e}")
+
+        def _clean() -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            w.deleteLater()
+
+        w.ok.connect(_ok)
+        w.err.connect(_err)
+        w.finished.connect(_clean)
+        w.start()
+
+    def _render_filtered(self) -> None:
+        q = self.inp_filter.text().strip().lower()
+        only_unk = self.chk_unk.isChecked()
+        rows = []
+        for it in self._items:
+            if only_unk and it.get("is_known"):
+                continue
+            if q:
+                hay = f"{it.get('location','')} {it.get('barcode','')} {it.get('article','')} {it.get('product_name','')}".lower()
+                if q not in hay:
+                    continue
+            rows.append(it)
+        self.tbl.setRowCount(len(rows))
+        for r, it in enumerate(rows):
+            known = bool(it.get("is_known"))
+            vals = [
+                str(it.get("location") or ""),
+                str(it.get("barcode") or ""),
+                str(it.get("article") or ""),
+                str(it.get("product_name") or "Неизвестный товар"),
+                str(it.get("department") or ""),
+                fmt_qty(it.get("quantity", 0)),
+                "✅ Известен" if known else "⚠ Неизв.",
+            ]
+            for c, v in enumerate(vals):
+                cell = QTableWidgetItem(v)
+                if c == 5:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if c == 6:
+                    cell.setForeground(QColor("#15803D" if known else "#DC2626"))
+                self.tbl.setItem(r, c, cell)
+
+
+class LocationItemsDialog(QDialog):
+    """Просмотр всех товаров, отсканированных на конкретном стеллаже."""
+
+    def __init__(self, parent: QWidget, branch: str, loc: str) -> None:
+        super().__init__(parent)
+        self._branch = branch
+        self._loc = loc
+        self._workers: List[WorkerThread] = []
+        self.setWindowTitle(f"🗺 Стеллаж {loc} — {branch}")
+        self.resize(880, 520)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+
+        self.lbl_info = QLabel(f"Загрузка товаров на стеллаже {loc}...")
+        self.lbl_info.setStyleSheet("font-size: 11pt; font-weight: 800;")
+        lay.addWidget(self.lbl_info)
+
+        self.tbl = QTableWidget(0, 6)
+        self.tbl.setHorizontalHeaderLabels(["Сотрудник", "Штрихкод", "Артикул", "Наименование", "Отдел", "Кол-во"])
+        self.tbl.setAlternatingRowColors(True)
+        self.tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl.verticalHeader().setVisible(False)
+        h = self.tbl.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(self.tbl, 1)
+
+        btn_close = QPushButton("Закрыть")
+        btn_close.setFixedWidth(120)
+        btn_close.clicked.connect(self.accept)
+        lay.addWidget(btn_close, alignment=Qt.AlignmentFlag.AlignRight)
+
+        self._load()
+
+    def _load(self) -> None:
+        w = WorkerThread(control_engine.fetch_location_items, self._branch, self._loc)
+        self._workers.append(w)
+
+        def _ok(data: dict) -> None:
+            items = data.get("items") or []
+            tot = fmt_qty(data.get("total_qty", 0))
+            if not items:
+                self.lbl_info.setText(f"📍 Стеллаж {self._loc}: пока 0 товаров (пусто или пропущен)")
+            else:
+                self.lbl_info.setText(f"📍 Стеллаж {self._loc}  •  Строк: {len(items)}  •  Всего: {tot} шт.")
+            self.tbl.setRowCount(len(items))
+            for r, it in enumerate(items):
+                vals = [
+                    str(it.get("employee") or ""),
+                    str(it.get("barcode") or ""),
+                    str(it.get("article") or ""),
+                    str(it.get("product_name") or "Неизвестный товар"),
+                    str(it.get("department") or ""),
+                    fmt_qty(it.get("quantity", 0)),
+                ]
+                for c, v in enumerate(vals):
+                    cell = QTableWidgetItem(v)
+                    if c == 5:
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    self.tbl.setItem(r, c, cell)
+
+        def _err(e: str) -> None:
+            self.lbl_info.setText(f"Ошибка: {e}")
+
+        def _clean() -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            w.deleteLater()
+
+        w.ok.connect(_ok)
+        w.err.connect(_err)
+        w.finished.connect(_clean)
+        w.start()
 
 
 # =============================================================================
@@ -390,6 +604,7 @@ class InverScanControlWindow(QMainWindow):
         self._catalog_by_art: Dict[str, dict] = {}
         self._ostatka_map: Dict[str, dict] = {}
         self._ostatka_meta: Optional[dict] = None
+        self._last_sessions: List[dict] = []
         self._upload_poll_active: bool = False
         self._upload_poll_started: float = 0.0
         self._lookup_countdown_sec: int = 0
@@ -595,6 +810,8 @@ class InverScanControlWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_live_tab(), "📡 Живой контроль")
         self.tabs.addTab(self._build_lookup_tab(), "⚖️ Живая сверка с 1C Остатками")
+        self.tabs.addTab(self._build_shelf_map_tab(), "🗺 Карта стеллажей")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         lay.addWidget(self.tabs, 1)
         return page
 
@@ -633,22 +850,28 @@ class InverScanControlWindow(QMainWindow):
         bar = QHBoxLayout()
         self.lbl_last_sync = QLabel("Ожидание обновления...")
         self.lbl_last_sync.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+        self.btn_msg_all = QPushButton("💬 Написать всем ПК")
+        self.btn_msg_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_msg_all.setToolTip("Отправить мгновенное сообщение на экраны всех активных ПК филиала")
+        self.btn_msg_all.clicked.connect(lambda: self._on_send_message("", "все ПК филиала"))
         btn_ref = QPushButton("↻ Обновить сейчас")
         btn_ref.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ref.clicked.connect(self._refresh_branch_status)
         bar.addWidget(self.lbl_last_sync, 1)
+        bar.addWidget(self.btn_msg_all)
         bar.addWidget(btn_ref)
         lay.addLayout(bar)
 
-        # Terminals Table
-        self.tbl_sessions = QTableWidget(0, 8)
+        # Terminals Table (double-click row to inspect live items)
+        self.tbl_sessions = QTableWidget(0, 9)
         self.tbl_sessions.setHorizontalHeaderLabels([
-            "Сотрудник", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Статус", "Управление"
+            "Сотрудник", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Скорость / Активность", "Статус", "Управление"
         ])
         self.tbl_sessions.setAlternatingRowColors(True)
         self.tbl_sessions.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_sessions.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tbl_sessions.verticalHeader().setVisible(False)
+        self.tbl_sessions.cellDoubleClicked.connect(self._on_session_row_double_clicked)
         hdr = self.tbl_sessions.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -657,8 +880,9 @@ class InverScanControlWindow(QMainWindow):
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
-        self.tbl_sessions.setColumnWidth(7, 220)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
+        self.tbl_sessions.setColumnWidth(8, 290)
         lay.addWidget(self.tbl_sessions, 1)
         return w
 
@@ -766,6 +990,38 @@ class InverScanControlWindow(QMainWindow):
         lay.addWidget(self.result_panel, 1)
         return w
 
+    def _build_shelf_map_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        self.lbl_map_stats = QLabel("Нажмите «Обновить карту» для загрузки стеллажей филиала")
+        self.lbl_map_stats.setStyleSheet("font-size: 9.5pt; font-weight: 700;")
+        btn_ref_map = QPushButton("↻ Обновить карту")
+        btn_ref_map.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_ref_map.clicked.connect(self._refresh_shelf_map)
+        top.addWidget(self.lbl_map_stats, 1)
+        top.addWidget(btn_ref_map)
+        lay.addLayout(top)
+
+        legend = QLabel("🟢 Завершено   •   🟡 Сейчас считают   •   🔴 Пропущен (нет сканов)   •   ⚪ Пусто/Блок   •   Нажмите на стеллаж для просмотра товаров")
+        legend.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+        lay.addWidget(legend)
+
+        self.map_scroll = QScrollArea()
+        self.map_scroll.setWidgetResizable(True)
+        self.map_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.map_container = QWidget()
+        self.map_rows_lay = QVBoxLayout(self.map_container)
+        self.map_rows_lay.setContentsMargins(2, 2, 2, 2)
+        self.map_rows_lay.setSpacing(12)
+        self.map_rows_lay.addStretch(1)
+        self.map_scroll.setWidget(self.map_container)
+        lay.addWidget(self.map_scroll, 1)
+        return w
+
     # =========================================================================
     # Data Loading & Navigation
     # =========================================================================
@@ -864,53 +1120,212 @@ class InverScanControlWindow(QMainWindow):
             "offline": ("🔴 Офлайн", "#64748B"),
         }
 
+        self._last_sessions = sessions
+        idle_bg = QBrush(QColor("#422006" if self._dark_mode else "#FEF3C7"))
+
         for r, s in enumerate(sessions):
             sid = s["session_id"]
+            emp_name = str(s.get("employee") or "—")
+            shelf_name = str(s.get("shelf") or s.get("loc_prefix") or "—")
             is_locked = bool(s.get("is_locked"))
             st_key = s.get("state", "offline")
             st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#64748B"))
 
+            speed = float(s.get("speed_per_min") or 0.0)
+            scan_ago = int(s.get("last_scan_sec") or 9999)
+            is_idle_warn = (st_key in ("idle", "scanning") and scan_ago >= 300 and scan_ago < 9000)
+            act_txt = f"{speed:.1f} шт/мин • {fmt_ago(scan_ago)}"
+            if is_idle_warn:
+                act_txt += " ⚠"
+
             vals = [
-                str(s.get("employee") or "—"),
+                emp_name,
                 str(s.get("target_dept") or "—"),
-                str(s.get("shelf") or s.get("loc_prefix") or "—"),
+                shelf_name,
                 fmt_qty(s.get("total_qty", 0)),
                 str(s.get("total_rows", 0)),
                 str(s.get("unknown_rows", 0)),
+                act_txt,
                 st_text,
             ]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(v)
                 if c in (3, 4, 5):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if c == 6:
+                if c == 6 and is_idle_warn:
+                    item.setForeground(QColor("#B45309"))
+                if c == 7:
                     item.setForeground(QColor(st_col))
                     f = item.font()
                     f.setBold(True)
                     item.setFont(f)
+                if is_idle_warn:
+                    item.setBackground(idle_bg)
                 self.tbl_sessions.setItem(r, c, item)
 
-            # Action buttons cell
+            # Action buttons cell: View + Message + Lock + Delete
             act_w = QWidget()
             a_lay = QHBoxLayout(act_w)
             a_lay.setContentsMargins(4, 2, 4, 2)
-            a_lay.setSpacing(6)
+            a_lay.setSpacing(4)
+
+            btn_view = QPushButton("👁")
+            btn_view.setToolTip("Живой просмотр товаров сотрудника")
+            btn_view.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_view.setFixedSize(32, 28)
+            btn_view.clicked.connect(lambda _=False, s_id=sid, e=emp_name, sh=shelf_name: self._on_view_session(s_id, e, sh))
+
+            btn_msg = QPushButton("💬")
+            btn_msg.setToolTip(f"Отправить сообщение на ПК ({emp_name})")
+            btn_msg.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_msg.setFixedSize(32, 28)
+            btn_msg.clicked.connect(lambda _=False, s_id=sid, e=emp_name: self._on_send_message(s_id, e))
 
             btn_lock = QPushButton("🔓 Открыть" if is_locked else "🔒 Блок")
             btn_lock.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_lock.setFixedHeight(28)
             btn_lock.clicked.connect(lambda _=False, s_id=sid, lk=is_locked: self._on_toggle_lock(s_id, lk))
 
-            btn_del = QPushButton("🗑 Удалить")
+            btn_del = QPushButton("🗑")
             btn_del.setObjectName("DangerPrimary")
+            btn_del.setToolTip("Удалить сеанс")
             btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_del.setFixedHeight(28)
-            btn_del.clicked.connect(lambda _=False, s_id=sid, emp=s.get("employee", ""): self._on_delete_session(s_id, emp))
+            btn_del.setFixedSize(34, 28)
+            btn_del.clicked.connect(lambda _=False, s_id=sid, emp=emp_name: self._on_delete_session(s_id, emp))
 
+            a_lay.addWidget(btn_view)
+            a_lay.addWidget(btn_msg)
             a_lay.addWidget(btn_lock)
             a_lay.addWidget(btn_del)
-            self.tbl_sessions.setCellWidget(r, 7, act_w)
+            self.tbl_sessions.setCellWidget(r, 8, act_w)
             self.tbl_sessions.setRowHeight(r, 38)
+
+        if self.tabs.currentIndex() == 2:
+            self._refresh_shelf_map()
+
+    def _on_tab_changed(self, idx: int) -> None:
+        if idx == 2 and self._current_branch:
+            self._refresh_shelf_map()
+
+    def _on_session_row_double_clicked(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._last_sessions):
+            s = self._last_sessions[row]
+            self._on_view_session(
+                s["session_id"],
+                str(s.get("employee") or "—"),
+                str(s.get("shelf") or s.get("loc_prefix") or "—"),
+            )
+
+    def _on_view_session(self, session_id: str, employee: str, shelf: str) -> None:
+        dlg = SessionItemsDialog(self, session_id, employee, shelf)
+        dlg.exec()
+
+    def _on_send_message(self, session_id: str, target_label: str) -> None:
+        if not self._current_branch:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "💬 Сообщение на ПК",
+            f"Введите сообщение для «{target_label}» (появится на экране Child):",
+        )
+        if not ok or not text.strip():
+            return
+
+        def _ok(res: dict) -> None:
+            cnt = int(res.get("sent_count") or 0)
+            QMessageBox.information(
+                self,
+                "Сообщение отправлено",
+                f"✅ Сообщение отправлено ({target_label}, получателей: {cnt}).",
+            )
+
+        self._start_worker(
+            control_engine.send_admin_message,
+            _ok,
+            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            text.strip(),
+            self._current_branch,
+            session_id,
+        )
+
+    def _refresh_shelf_map(self) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
+        self._start_worker(
+            control_engine.fetch_shelf_map,
+            lambda d: self._render_shelf_map(d) if self._current_branch == br else None,
+            lambda _e: None,
+            br,
+        )
+
+    def _render_shelf_map(self, data: dict) -> None:
+        stats = data.get("stats") or {}
+        rows = data.get("rows") or []
+        self.lbl_map_stats.setText(
+            f"Стеллажей: {stats.get('total', 0)}   •   "
+            f"🟢 Завершено: {stats.get('done', 0)}   •   "
+            f"🟡 В работе: {stats.get('active', 0)}   •   "
+            f"🔴 Пропущено: {stats.get('missing', 0)}"
+        )
+
+        # Clear existing row widgets
+        while self.map_rows_lay.count() > 0:
+            item = self.map_rows_lay.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        if not rows:
+            lbl_empty = QLabel("Пока нет данных по стеллажам — как только сотрудники начнут сканирование, карта появится автоматически.")
+            lbl_empty.setStyleSheet("color: #64748B; font-size: 10pt; padding: 24px;")
+            self.map_rows_lay.addWidget(lbl_empty)
+            self.map_rows_lay.addStretch(1)
+            return
+
+        tile_styles = {
+            "done": "QPushButton { background: #DCFCE7; color: #14532D; border: 1.5px solid #16A34A; border-radius: 8px; font-weight: 700; padding: 6px; } QPushButton:hover { background: #BBF7D0; }",
+            "active": "QPushButton { background: #FEF3C7; color: #92400E; border: 2px solid #D97706; border-radius: 8px; font-weight: 800; padding: 6px; } QPushButton:hover { background: #FDE68A; }",
+            "missing": "QPushButton { background: #FEE2E2; color: #991B1B; border: 2px dashed #DC2626; border-radius: 8px; font-weight: 800; padding: 6px; } QPushButton:hover { background: #FECACA; }",
+            "locked": "QPushButton { background: #F1F5F9; color: #475569; border: 1.5px solid #94A3B8; border-radius: 8px; font-weight: 700; padding: 6px; } QPushButton:hover { background: #E2E8F0; }",
+        }
+
+        for rinfo in rows:
+            card = QFrame()
+            card.setObjectName("Card")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(12, 10, 12, 10)
+            c_lay.setSpacing(8)
+
+            hdr = QLabel(f"Ряд {rinfo['prefix']}  ({len(rinfo['cells'])} шт.)")
+            hdr.setStyleSheet("font-size: 10.5pt; font-weight: 800;")
+            c_lay.addWidget(hdr)
+
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            cols = 10
+            for idx, cell in enumerate(rinfo["cells"]):
+                loc = cell["loc"]
+                st = cell["status"]
+                qty_s = "Пропущен" if st == "missing" else f"{fmt_qty(cell['qty'])} шт"
+                btn = QPushButton(f"{loc}\n{qty_s}")
+                btn.setMinimumSize(86, 52)
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(tile_styles.get(st, tile_styles["locked"]))
+                emps = ", ".join(cell.get("employees") or [])
+                if emps:
+                    btn.setToolTip(f"{loc} • {qty_s} • {emps}")
+                btn.clicked.connect(lambda _=False, lc=loc: self._on_open_shelf_loc(lc))
+                grid.addWidget(btn, idx // cols, idx % cols)
+            c_lay.addLayout(grid)
+            self.map_rows_lay.addWidget(card)
+
+        self.map_rows_lay.addStretch(1)
+
+    def _on_open_shelf_loc(self, loc: str) -> None:
+        if not self._current_branch:
+            return
+        dlg = LocationItemsDialog(self, self._current_branch, loc)
+        dlg.exec()
 
     def _on_toggle_lock(self, session_id: str, currently_locked: bool) -> None:
         action = "unlock" if currently_locked else "lock"

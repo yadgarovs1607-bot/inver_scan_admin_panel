@@ -1,12 +1,12 @@
 [Setup]
 AppId={{8F3D9E21-4B6A-4E77-9C12-55B81A3D9101}
 AppName=InverScan Control
-AppVersion=1.1.0
+AppVersion=1.2.0
 AppPublisher=Старший аудитор — Джураев Сардор
 DefaultDirName={autopf}\InverScanControl
 DefaultGroupName=InverScan Control
 OutputDir=dist_installer
-OutputBaseFilename=InverScanControl_Setup_v1.1.0
+OutputBaseFilename=InverScanControl_Setup_v1.2.0
 SetupIconFile=assets\inverscan_control.ico
 Compression=lzma2
 SolidCompression=yes
