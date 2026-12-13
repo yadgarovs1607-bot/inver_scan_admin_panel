@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -59,6 +59,23 @@ def fmt_ago(sec: int) -> str:
         return f"{mins} мин назад"
     hrs = mins // 60
     return f"{hrs} ч {mins % 60} мин"
+
+
+def make_profile_icon(color_hex: str = "#991B1B") -> QIcon:
+    """Рисует чёткий векторный силуэт профиля для заголовка таблицы."""
+    pm = QPixmap(22, 22)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    col = QColor(color_hex)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(col)
+    # Head
+    p.drawEllipse(QRectF(7.0, 2.5, 8.0, 8.0))
+    # Shoulders
+    p.drawPie(QRectF(3.0, 11.5, 16.0, 13.0), 0 * 16, 180 * 16)
+    p.end()
+    return QIcon(pm)
 
 
 class SessionItemsDialog(QDialog):
@@ -114,6 +131,11 @@ class SessionItemsDialog(QDialog):
         btn_close.clicked.connect(self.accept)
         lay.addWidget(btn_close, alignment=Qt.AlignmentFlag.AlignRight)
 
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(10_000)
+        self._live_timer.timeout.connect(self._load)
+        self._live_timer.start()
+        self.finished.connect(self._live_timer.stop)
         self._load()
 
     def _load(self) -> None:
@@ -140,8 +162,8 @@ class SessionItemsDialog(QDialog):
                 self._workers.remove(w)
             w.deleteLater()
 
-        w.ok.connect(_ok)
-        w.err.connect(_err)
+        w.finished_ok.connect(_ok)
+        w.failed.connect(_err)
         w.finished.connect(_clean)
         w.start()
 
@@ -253,8 +275,8 @@ class LocationItemsDialog(QDialog):
                 self._workers.remove(w)
             w.deleteLater()
 
-        w.ok.connect(_ok)
-        w.err.connect(_err)
+        w.finished_ok.connect(_ok)
+        w.failed.connect(_err)
         w.finished.connect(_clean)
         w.start()
 
@@ -472,6 +494,26 @@ QTableWidget {
     border: none;
     selection-background-color: #FEE2E2;
     selection-color: #991B1B;
+}
+QPushButton#TableActionBtn {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 8.5pt;
+    font-weight: 700;
+    min-height: 28px;
+}
+QPushButton#TableDangerBtn {
+    background: #DC2626;
+    color: #FFFFFF;
+    border: 1px solid #B91C1C;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 8.5pt;
+    font-weight: 700;
+    min-height: 28px;
+}
+QPushButton#TableDangerBtn:hover {
+    background: #B91C1C;
 }
 QHeaderView::section {
     background: #FEF2F2;
@@ -865,15 +907,21 @@ class InverScanControlWindow(QMainWindow):
         # Terminals Table (double-click row to inspect live items)
         self.tbl_sessions = QTableWidget(0, 9)
         self.tbl_sessions.setHorizontalHeaderLabels([
-            "Сотрудник", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Скорость / Активность", "Статус", "Управление"
+            "", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Скорость / Активность", "Статус", "Управление"
         ])
+        prof_hdr = QTableWidgetItem("")
+        prof_hdr.setIcon(make_profile_icon("#991B1B"))
+        prof_hdr.setToolTip("Сотрудник")
+        self.tbl_sessions.setHorizontalHeaderItem(0, prof_hdr)
         self.tbl_sessions.setAlternatingRowColors(True)
         self.tbl_sessions.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl_sessions.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tbl_sessions.verticalHeader().setVisible(False)
         self.tbl_sessions.cellDoubleClicked.connect(self._on_session_row_double_clicked)
         hdr = self.tbl_sessions.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.tbl_sessions.setColumnWidth(0, 250)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
@@ -881,8 +929,8 @@ class InverScanControlWindow(QMainWindow):
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Fixed)
-        self.tbl_sessions.setColumnWidth(8, 290)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        hdr.setMinimumSectionSize(70)
         lay.addWidget(self.tbl_sessions, 1)
         return w
 
@@ -1163,42 +1211,41 @@ class InverScanControlWindow(QMainWindow):
                     item.setBackground(idle_bg)
                 self.tbl_sessions.setItem(r, c, item)
 
-            # Action buttons cell: View + Message + Lock + Delete
+            # Action buttons cell: full, balanced, symmetric controls
             act_w = QWidget()
             a_lay = QHBoxLayout(act_w)
-            a_lay.setContentsMargins(4, 2, 4, 2)
-            a_lay.setSpacing(4)
+            a_lay.setContentsMargins(8, 5, 8, 5)
+            a_lay.setSpacing(6)
 
-            btn_view = QPushButton("👁")
+            btn_view = QPushButton("👁 Просмотр")
+            btn_view.setObjectName("TableActionBtn")
             btn_view.setToolTip("Живой просмотр товаров сотрудника")
             btn_view.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_view.setFixedSize(32, 28)
             btn_view.clicked.connect(lambda _=False, s_id=sid, e=emp_name, sh=shelf_name: self._on_view_session(s_id, e, sh))
 
-            btn_msg = QPushButton("💬")
+            btn_msg = QPushButton("💬 Написать")
+            btn_msg.setObjectName("TableActionBtn")
             btn_msg.setToolTip(f"Отправить сообщение на ПК ({emp_name})")
             btn_msg.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_msg.setFixedSize(32, 28)
             btn_msg.clicked.connect(lambda _=False, s_id=sid, e=emp_name: self._on_send_message(s_id, e))
 
             btn_lock = QPushButton("🔓 Открыть" if is_locked else "🔒 Блок")
+            btn_lock.setObjectName("TableActionBtn")
             btn_lock.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_lock.setFixedHeight(28)
             btn_lock.clicked.connect(lambda _=False, s_id=sid, lk=is_locked: self._on_toggle_lock(s_id, lk))
 
-            btn_del = QPushButton("🗑")
-            btn_del.setObjectName("DangerPrimary")
+            btn_del = QPushButton("🗑 Удалить")
+            btn_del.setObjectName("TableDangerBtn")
             btn_del.setToolTip("Удалить сеанс")
             btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_del.setFixedSize(34, 28)
             btn_del.clicked.connect(lambda _=False, s_id=sid, emp=emp_name: self._on_delete_session(s_id, emp))
 
-            a_lay.addWidget(btn_view)
-            a_lay.addWidget(btn_msg)
-            a_lay.addWidget(btn_lock)
-            a_lay.addWidget(btn_del)
+            a_lay.addWidget(btn_view, 1)
+            a_lay.addWidget(btn_msg, 1)
+            a_lay.addWidget(btn_lock, 1)
+            a_lay.addWidget(btn_del, 1)
             self.tbl_sessions.setCellWidget(r, 8, act_w)
-            self.tbl_sessions.setRowHeight(r, 38)
+            self.tbl_sessions.setRowHeight(r, 46)
 
         if self.tabs.currentIndex() == 2:
             self._refresh_shelf_map()
@@ -1283,42 +1330,60 @@ class InverScanControlWindow(QMainWindow):
             return
 
         tile_styles = {
-            "done": "QPushButton { background: #DCFCE7; color: #14532D; border: 1.5px solid #16A34A; border-radius: 8px; font-weight: 700; padding: 6px; } QPushButton:hover { background: #BBF7D0; }",
-            "active": "QPushButton { background: #FEF3C7; color: #92400E; border: 2px solid #D97706; border-radius: 8px; font-weight: 800; padding: 6px; } QPushButton:hover { background: #FDE68A; }",
-            "missing": "QPushButton { background: #FEE2E2; color: #991B1B; border: 2px dashed #DC2626; border-radius: 8px; font-weight: 800; padding: 6px; } QPushButton:hover { background: #FECACA; }",
-            "locked": "QPushButton { background: #F1F5F9; color: #475569; border: 1.5px solid #94A3B8; border-radius: 8px; font-weight: 700; padding: 6px; } QPushButton:hover { background: #E2E8F0; }",
+            "done": "QPushButton { background: #DCFCE7; color: #14532D; border: 1.5px solid #16A34A; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #BBF7D0; }",
+            "active": "QPushButton { background: #FEF3C7; color: #92400E; border: 2px solid #D97706; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #FDE68A; }",
+            "missing": "QPushButton { background: #FEE2E2; color: #991B1B; border: 2px dashed #DC2626; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #FECACA; }",
+            "locked": "QPushButton { background: #F1F5F9; color: #475569; border: 1.5px solid #94A3B8; border-radius: 8px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #E2E8F0; }",
         }
 
-        for rinfo in rows:
+        # Outer 3xN Parent Letter Matrix (A, B, C across top; D, E, F below...)
+        outer_w = QWidget()
+        outer_grid = QGridLayout(outer_w)
+        outer_grid.setContentsMargins(4, 4, 4, 4)
+        outer_grid.setHorizontalSpacing(16)
+        outer_grid.setVerticalSpacing(16)
+        for c_i in range(3):
+            outer_grid.setColumnStretch(c_i, 1)
+
+        for r_idx, rinfo in enumerate(rows):
             card = QFrame()
             card.setObjectName("Card")
             c_lay = QVBoxLayout(card)
-            c_lay.setContentsMargins(12, 10, 12, 10)
-            c_lay.setSpacing(8)
+            c_lay.setContentsMargins(14, 12, 14, 14)
+            c_lay.setSpacing(10)
 
-            hdr = QLabel(f"Ряд {rinfo['prefix']}  ({len(rinfo['cells'])} шт.)")
-            hdr.setStyleSheet("font-size: 10.5pt; font-weight: 800;")
+            hdr = QLabel(f"{rinfo['prefix']}")
+            hdr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hdr.setStyleSheet("font-size: 13pt; font-weight: 900; color: #DC2626; letter-spacing: 0.5px;")
             c_lay.addWidget(hdr)
 
-            grid = QGridLayout()
-            grid.setSpacing(8)
-            cols = 10
+            # Inner 4xN Shelf Matrix (1, 2, 3, 4 on row 1; 5, 6, 7, 8 on row 2...)
+            inner_grid = QGridLayout()
+            inner_grid.setHorizontalSpacing(8)
+            inner_grid.setVerticalSpacing(8)
+            for ic in range(4):
+                inner_grid.setColumnStretch(ic, 1)
+
             for idx, cell in enumerate(rinfo["cells"]):
                 loc = cell["loc"]
+                num_lbl = str(cell["num"]) if cell.get("num") else loc
                 st = cell["status"]
-                qty_s = "Пропущен" if st == "missing" else f"{fmt_qty(cell['qty'])} шт"
-                btn = QPushButton(f"{loc}\n{qty_s}")
-                btn.setMinimumSize(86, 52)
+                qty_s = "—" if st == "missing" else f"{fmt_qty(cell['qty'])}"
+                btn = QPushButton(f"{num_lbl}\n{qty_s}")
+                btn.setMinimumSize(62, 54)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setStyleSheet(tile_styles.get(st, tile_styles["locked"]))
                 emps = ", ".join(cell.get("employees") or [])
-                if emps:
-                    btn.setToolTip(f"{loc} • {qty_s} • {emps}")
+                tip_qty = "Пропущен (0 шт)" if st == "missing" else f"{fmt_qty(cell['qty'])} шт"
+                btn.setToolTip(f"{loc} • {tip_qty}" + (f" • {emps}" if emps else ""))
                 btn.clicked.connect(lambda _=False, lc=loc: self._on_open_shelf_loc(lc))
-                grid.addWidget(btn, idx // cols, idx % cols)
-            c_lay.addLayout(grid)
-            self.map_rows_lay.addWidget(card)
+                inner_grid.addWidget(btn, idx // 4, idx % 4)
 
+            c_lay.addLayout(inner_grid)
+            c_lay.addStretch(1)
+            outer_grid.addWidget(card, r_idx // 3, r_idx % 3)
+
+        self.map_rows_lay.addWidget(outer_w)
         self.map_rows_lay.addStretch(1)
 
     def _on_open_shelf_loc(self, loc: str) -> None:
@@ -1754,6 +1819,10 @@ class InverScanControlWindow(QMainWindow):
         if app is not None:
             app.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
         self.btn_theme.setText("☀️" if dark else "🌙")
+        if hasattr(self, "tbl_sessions") and self.tbl_sessions.horizontalHeaderItem(0):
+            self.tbl_sessions.horizontalHeaderItem(0).setIcon(
+                make_profile_icon("#FCA5A5" if dark else "#991B1B")
+            )
 
     def _show_about_dialog(self) -> None:
         dlg = QDialog(self)
