@@ -461,10 +461,6 @@ class InverScanControlWindow(QMainWindow):
 
         self.btn_switch_branch = QPushButton("Сменить филиал")
         self.btn_switch_branch.setVisible(False)
-        self.btn_download_excel.setVisible(False)
-        self._ostatka_map = {}
-        self._ostatka_meta = None
-        self.btn_run_sverka.setEnabled(False)
         self.btn_switch_branch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_switch_branch.clicked.connect(self._go_branch_select)
 
@@ -823,6 +819,10 @@ class InverScanControlWindow(QMainWindow):
         self._current_branch = ""
         self.lbl_branch_pill.setVisible(False)
         self.btn_switch_branch.setVisible(False)
+        self.btn_download_excel.setVisible(False)
+        self._ostatka_map = {}
+        self._ostatka_meta = None
+        self.btn_run_sverka.setEnabled(False)
         self.btn_force_upload.setVisible(False)
         self.btn_close_all.setVisible(False)
         self.progress_strip.setVisible(False)
