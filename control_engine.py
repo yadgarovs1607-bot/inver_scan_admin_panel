@@ -1,8 +1,13 @@
+import base64
+import hashlib
+import shutil
+import time
 import gzip
 import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -94,8 +99,19 @@ def _api_get(path: str, timeout: int = 12) -> dict:
     cfg = load_config()
     base = str(cfg.get("cloud_base_url") or "https://inverscan-bot.onrender.com").rstrip("/")
     req = urllib.request.Request(f"{base}{path}", method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode("utf-8", errors="ignore"))
+            if isinstance(body, dict) and body.get("error"):
+                raise RuntimeError(str(body["error"])) from None
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        raise RuntimeError(f"Ошибка сервера ({e.code})") from None
 
 
 def _api_post(path: str, payload: dict, timeout: int = 15) -> dict:
@@ -110,8 +126,19 @@ def _api_post(path: str, payload: dict, timeout: int = 15) -> dict:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode("utf-8", errors="ignore"))
+            if isinstance(body, dict) and body.get("error"):
+                raise RuntimeError(str(body["error"])) from None
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        raise RuntimeError(f"Ошибка сервера ({e.code})") from None
 
 
 def fetch_branches() -> List[str]:
@@ -245,3 +272,86 @@ def load_ostatka_xlsx(path: Path) -> Dict[str, dict]:
         _consume(r)
     wb.close()
     return result
+
+
+# =============================================================================
+# Per-Branch Persistent Ostatka Storage & Bot Excel / Reconcile Exports
+# =============================================================================
+def _ostatka_dir() -> Path:
+    d = DATA_DIR / "ostatka"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _branch_ostatka_file(branch: str) -> Path:
+    h = hashlib.sha1(branch.strip().lower().encode("utf-8")).hexdigest()[:16]
+    return _ostatka_dir() / f"ost_{h}.xlsx"
+
+
+def save_branch_ostatka(branch: str, source_xlsx: Path) -> Tuple[Dict[str, dict], dict]:
+    """Парсит и сохраняет ostatka.xlsx строго для конкретного филиала."""
+    ost_map = load_ostatka_xlsx(source_xlsx)
+    if not ost_map:
+        raise ValueError("В файле остатков не найдено ни одного штрихкода. Нужны столбцы: Штрихкод | Кол-во.")
+    dst = _branch_ostatka_file(branch)
+    shutil.copy2(source_xlsx, dst)
+    meta = {
+        "filename": source_xlsx.name,
+        "count": len(ost_map),
+        "loaded_at": time.strftime("%d.%m.%Y %H:%M"),
+        "path": str(dst),
+    }
+    prefs = load_prefs()
+    by_br = prefs.get("branch_ostatka")
+    if not isinstance(by_br, dict):
+        by_br = {}
+    by_br[branch] = meta
+    prefs["branch_ostatka"] = by_br
+    save_prefs(prefs)
+    return ost_map, meta
+
+
+def load_branch_ostatka(branch: str) -> Tuple[Dict[str, dict], Optional[dict]]:
+    """Загружает ранее сохранённый ostatka.xlsx именно для этого филиала (если есть)."""
+    prefs = load_prefs()
+    by_br = prefs.get("branch_ostatka") or {}
+    meta = by_br.get(branch)
+    dst = _branch_ostatka_file(branch)
+    if not meta or not dst.exists():
+        return {}, None
+    try:
+        ost_map = load_ostatka_xlsx(dst)
+        return ost_map, meta
+    except Exception:
+        return {}, None
+
+
+def get_branch_ostatka_bytes(branch: str) -> Optional[bytes]:
+    dst = _branch_ostatka_file(branch)
+    if not dst.exists():
+        return None
+    return dst.read_bytes()
+
+
+def download_branch_excel(branch: str, target_dept: str = "__ALL__") -> Tuple[bytes, str, dict]:
+    """Скачивает сводный Excel-файл филиала с сервера бота (идентично выгрузке из Telegram-бота)."""
+    q = urllib.parse.urlencode({"branch": branch, "dept": target_dept})
+    data = _api_get(f"/api/admin/download-branch?{q}", timeout=45)
+    b64 = data.get("xlsx_b64") or ""
+    if not b64:
+        raise RuntimeError(data.get("error") or "Сервер не вернул Excel-файл.")
+    return base64.b64decode(b64), str(data.get("filename") or f"InverScan_{branch}.xlsx"), (data.get("stats") or {})
+
+
+def run_branch_reconcile(branch: str, ostatka_bytes: bytes, target_dept: str = "__ALL__") -> Tuple[bytes, str, dict]:
+    """Отправляет ostatka.xlsx филиала на сервер бота и получает готовый Excel-файл Сверки 1С."""
+    payload = {
+        "branch": branch,
+        "dept": target_dept,
+        "ostatka_b64": base64.b64encode(ostatka_bytes).decode("ascii"),
+    }
+    data = _api_post("/api/admin/reconcile", payload, timeout=60)
+    b64 = data.get("xlsx_b64") or ""
+    if not b64:
+        raise RuntimeError(data.get("error") or "Сервер не вернул файл сверки.")
+    return base64.b64decode(b64), str(data.get("filename") or f"Sverka_{branch}.xlsx"), (data.get("stats") or {})

@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -389,6 +389,7 @@ class InverScanControlWindow(QMainWindow):
         self._catalog_by_bc: Dict[str, dict] = {}
         self._catalog_by_art: Dict[str, dict] = {}
         self._ostatka_map: Dict[str, dict] = {}
+        self._ostatka_meta: Optional[dict] = None
         self._upload_poll_active: bool = False
         self._upload_poll_started: float = 0.0
         self._lookup_countdown_sec: int = 0
@@ -460,10 +461,20 @@ class InverScanControlWindow(QMainWindow):
 
         self.btn_switch_branch = QPushButton("Сменить филиал")
         self.btn_switch_branch.setVisible(False)
+        self.btn_download_excel.setVisible(False)
+        self._ostatka_map = {}
+        self._ostatka_meta = None
+        self.btn_run_sverka.setEnabled(False)
         self.btn_switch_branch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_switch_branch.clicked.connect(self._go_branch_select)
 
-        self.btn_force_upload = QPushButton("📤 Загрузить все в бот")
+        self.btn_download_excel = QPushButton("📥 Скачать Excel")
+        self.btn_download_excel.setVisible(False)
+        self.btn_download_excel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_excel.setToolTip("Скачать сводный Excel-файл филиала (как из бота)")
+        self.btn_download_excel.clicked.connect(self._on_download_branch_excel)
+
+        self.btn_force_upload = QPushButton("🏁 Закончить сеанс пересчётов")
         self.btn_force_upload.setObjectName("DangerPrimary")
         self.btn_force_upload.setVisible(False)
         self.btn_force_upload.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -494,6 +505,7 @@ class InverScanControlWindow(QMainWindow):
         t_lay.addWidget(self.lbl_branch_pill)
         t_lay.addWidget(self.btn_switch_branch)
         t_lay.addStretch(1)
+        t_lay.addWidget(self.btn_download_excel)
         t_lay.addWidget(self.btn_force_upload)
         t_lay.addWidget(self.btn_close_all)
         t_lay.addWidget(self.btn_theme)
@@ -659,33 +671,48 @@ class InverScanControlWindow(QMainWindow):
         lay.setContentsMargins(14, 14, 14, 14)
         lay.setSpacing(12)
 
-        # Controls Row: Load ostatka.xlsx + Barcode/Article Input
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
+        # Row 1: Per-Branch Ostatka + Full 1C Sverka (Excel)
+        ost_card = QFrame()
+        ost_card.setObjectName("Card")
+        ost_row = QHBoxLayout(ost_card)
+        ost_row.setContentsMargins(12, 10, 12, 10)
+        ost_row.setSpacing(10)
 
         self.btn_load_ost = QPushButton("📂 Загрузить ostatka.xlsx")
         self.btn_load_ost.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_ost.clicked.connect(self._on_load_ostatka)
 
         self.lbl_ost_status = QLabel("Остатки 1C не загружены")
-        self.lbl_ost_status.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+        self.lbl_ost_status.setStyleSheet("color: #64748B; font-size: 9pt; font-weight: 600;")
+
+        self.btn_run_sverka = QPushButton("📊 Сделать сверку (Excel)")
+        self.btn_run_sverka.setObjectName("DangerPrimary")
+        self.btn_run_sverka.setEnabled(False)
+        self.btn_run_sverka.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_run_sverka.setToolTip("Сформировать и скачать полный файл Сверки с 1С по текущему филиалу")
+        self.btn_run_sverka.clicked.connect(self._on_run_full_sverka)
+
+        ost_row.addWidget(self.btn_load_ost)
+        ost_row.addWidget(self.lbl_ost_status, 1)
+        ost_row.addWidget(self.btn_run_sverka)
+        lay.addWidget(ost_card)
+
+        # Row 2: Single Barcode / Article Live Lookup (10-sec sync)
+        lookup_row = QHBoxLayout()
+        lookup_row.setSpacing(10)
 
         self.inp_lookup = QLineEdit()
-        self.inp_lookup.setPlaceholderText("Введите или сканируйте Штрихкод / Артикул товара...")
-        self.inp_lookup.setMinimumWidth(340)
+        self.inp_lookup.setPlaceholderText("Проверка одного товара в эфире: введите или сканируйте Штрихкод / Артикул...")
         self.inp_lookup.returnPressed.connect(self._on_start_live_lookup)
 
-        self.btn_check_item = QPushButton("🔍 Проверить в эфире")
+        self.btn_check_item = QPushButton("🔍 Проверить в эфире (10 сек)")
         self.btn_check_item.setObjectName("DangerPrimary")
         self.btn_check_item.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check_item.clicked.connect(self._on_start_live_lookup)
 
-        top_row.addWidget(self.btn_load_ost)
-        top_row.addWidget(self.lbl_ost_status)
-        top_row.addStretch(1)
-        top_row.addWidget(self.inp_lookup)
-        top_row.addWidget(self.btn_check_item)
-        lay.addLayout(top_row)
+        lookup_row.addWidget(self.inp_lookup, 1)
+        lookup_row.addWidget(self.btn_check_item)
+        lay.addLayout(lookup_row)
 
         # Spinner Panel (shown during 10-second live sync)
         self.spinner_panel = QFrame()
@@ -770,9 +797,22 @@ class InverScanControlWindow(QMainWindow):
         self.lbl_branch_pill.setText(f"🏢 {br}")
         self.lbl_branch_pill.setVisible(True)
         self.btn_switch_branch.setVisible(True)
+        self.btn_download_excel.setVisible(True)
         self.btn_force_upload.setVisible(True)
         self.btn_close_all.setVisible(True)
+        self.progress_strip.setVisible(False)
         self.stack.setCurrentWidget(self.page_control)
+        # Load per-branch ostatka.xlsx strictly for this branch
+        self._ostatka_map = {}
+        self._ostatka_meta = None
+        self.btn_run_sverka.setEnabled(False)
+        self.lbl_ost_status.setText(f"Проверка остатков для {br}...")
+        self.tbl_lookup.setRowCount(0)
+        self.val_cmp_baza.setText("—")
+        self.val_cmp_cnt.setText("—")
+        self.val_cmp_diff.setText("—")
+        self.lbl_res_product.setText(f"Филиал {br}: введите штрихкод или артикул для живой сверки")
+        self._load_saved_branch_ostatka(br)
         self._refresh_branch_status()
         self._poll_timer.start()
 
@@ -818,16 +858,17 @@ class InverScanControlWindow(QMainWindow):
             "scanning": ("🟢 Сканирует", "#15803D"),
             "idle": ("🟡 Пауза", "#B45309"),
             "locked": ("🔒 Заблокирован", "#B91C1C"),
+            "finished": ("✅ Закончено", "#15803D"),
+            "updated": ("🔄 Обновлено", "#1D4ED8"),
+            "uploaded": ("✅ Закончено", "#15803D"),
             "offline": ("🔴 Офлайн", "#64748B"),
-            "uploaded": ("✅ В боте", "#1D4ED8"),
         }
 
         for r, s in enumerate(sessions):
             sid = s["session_id"]
             is_locked = bool(s.get("is_locked"))
-            st_text, st_col = state_labels.get(s.get("state", "offline"), ("🔴 Офлайн", "#64748B"))
-            if s.get("is_uploaded") and s.get("state") != "uploaded":
-                st_text += "  •  ✅"
+            st_key = s.get("state", "offline")
+            st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#64748B"))
 
             vals = [
                 str(s.get("employee") or "—"),
@@ -1006,26 +1047,137 @@ class InverScanControlWindow(QMainWindow):
     # =========================================================================
     # Live 1C Ostatka Comparison (10-Second Circular Sync Spinner)
     # =========================================================================
+    def _load_saved_branch_ostatka(self, branch: str) -> None:
+        def _ok(res) -> None:
+            if self._current_branch != branch:
+                return
+            ost_map, meta = res
+            self._ostatka_map = ost_map or {}
+            self._ostatka_meta = meta
+            if self._ostatka_map and meta:
+                fname = meta.get("filename") or "ostatka.xlsx"
+                dt = meta.get("loaded_at") or ""
+                self.lbl_ost_status.setText(
+                    f"✅ Остатки 1C ({branch}): {len(self._ostatka_map):,} поз. • {fname} ({dt})".replace(",", " ")
+                )
+                self.btn_run_sverka.setEnabled(True)
+            else:
+                self.lbl_ost_status.setText(f"Остатки 1C для {branch} не загружены")
+                self.btn_run_sverka.setEnabled(False)
+
+        self._start_worker(control_engine.load_branch_ostatka, _ok, lambda _e: None, branch)
+
     def _on_load_ostatka(self) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
         path_str, _ = QFileDialog.getOpenFileName(
-            self, "Выберите файл остатков 1C (ostatka.xlsx)", "", "Excel (*.xlsx)"
+            self, f"Выберите ostatka.xlsx для филиала {br}", "", "Excel (*.xlsx)"
         )
         if not path_str:
             return
         self.btn_load_ost.setEnabled(False)
-        self.lbl_ost_status.setText("Загрузка ostatka.xlsx...")
+        self.btn_run_sverka.setEnabled(False)
+        self.lbl_ost_status.setText(f"Загрузка ostatka.xlsx для {br}...")
 
-        def _ok(ost_map: Dict[str, dict]) -> None:
+        def _ok(res) -> None:
             self.btn_load_ost.setEnabled(True)
+            if self._current_branch != br:
+                return
+            ost_map, meta = res
             self._ostatka_map = ost_map
-            self.lbl_ost_status.setText(f"✅ Остатки 1C: {len(ost_map):,} поз.".replace(",", " "))
+            self._ostatka_meta = meta
+            fname = meta.get("filename") or Path(path_str).name
+            dt = meta.get("loaded_at") or ""
+            self.lbl_ost_status.setText(
+                f"✅ Остатки 1C ({br}): {len(ost_map):,} поз. • {fname} ({dt})".replace(",", " ")
+            )
+            self.btn_run_sverka.setEnabled(True)
             self.inp_lookup.setFocus()
 
         def _err(e: str) -> None:
             self.btn_load_ost.setEnabled(True)
             self.lbl_ost_status.setText(f"Ошибка файла: {e}")
 
-        self._start_worker(control_engine.load_ostatka_xlsx, _ok, _err, Path(path_str))
+        self._start_worker(control_engine.save_branch_ostatka, _ok, _err, br, Path(path_str))
+
+    def _on_download_branch_excel(self) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
+        self.btn_download_excel.setEnabled(False)
+        self.btn_download_excel.setText("⏳ Формирование Excel...")
+
+        def _ok(res) -> None:
+            self.btn_download_excel.setEnabled(True)
+            self.btn_download_excel.setText("📥 Скачать Excel")
+            xlsx_bytes, fname, stats = res
+            save_path, _ = QFileDialog.getSaveFileName(
+                self, f"Сохранить сводный файл ({br})", fname, "Excel (*.xlsx)"
+            )
+            if not save_path:
+                return
+            try:
+                Path(save_path).write_bytes(xlsx_bytes)
+                tot = fmt_qty(stats.get("total_qty", 0))
+                sess_cnt = stats.get("sessions_count", stats.get("sessions", "—"))
+                unk = stats.get("unknown_rows", 0)
+                QMessageBox.information(
+                    self,
+                    "Файл сохранён",
+                    f"✅ Сводный файл филиала {br} сохранён:\n{save_path}\n\n"
+                    f"• Сеансов: {sess_cnt}\n• Всего подсчитано: {tot} шт.\n• Неизвестных строк: {unk}",
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "Ошибка сохранения", str(exc))
+
+        def _err(e: str) -> None:
+            self.btn_download_excel.setEnabled(True)
+            self.btn_download_excel.setText("📥 Скачать Excel")
+            QMessageBox.warning(self, "Не удалось скачать файл", str(e))
+
+        self._start_worker(control_engine.download_branch_excel, _ok, _err, br)
+
+    def _on_run_full_sverka(self) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
+        ost_bytes = control_engine.get_branch_ostatka_bytes(br)
+        if not ost_bytes:
+            QMessageBox.warning(self, "Нет остатков", f"Сначала загрузите ostatka.xlsx для филиала {br}.")
+            return
+        self.btn_run_sverka.setEnabled(False)
+        self.btn_run_sverka.setText("⏳ Формирование сверки...")
+
+        def _ok(res) -> None:
+            self.btn_run_sverka.setEnabled(True)
+            self.btn_run_sverka.setText("📊 Сделать сверку (Excel)")
+            xlsx_bytes, fname, stats = res
+            save_path, _ = QFileDialog.getSaveFileName(
+                self, f"Сохранить сверку 1С ({br})", fname, "Excel (*.xlsx)"
+            )
+            if not save_path:
+                return
+            try:
+                Path(save_path).write_bytes(xlsx_bytes)
+                matched = stats.get("matched", stats.get("ok_count", "—"))
+                short = stats.get("shortage_count", stats.get("shortages", "—"))
+                surp = stats.get("surplus_count", stats.get("surpluses", "—"))
+                QMessageBox.information(
+                    self,
+                    "Сверка готова",
+                    f"✅ Файл сверки 1С для филиала {br} сохранён:\n{save_path}\n\n"
+                    f"• Совпало: {matched}\n• Недостачи: {short}\n• Излишки: {surp}",
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "Ошибка сохранения", str(exc))
+
+        def _err(e: str) -> None:
+            self.btn_run_sverka.setEnabled(True)
+            self.btn_run_sverka.setText("📊 Сделать сверку (Excel)")
+            QMessageBox.warning(self, "Ошибка сверки", str(e))
+
+        self._start_worker(control_engine.run_branch_reconcile, _ok, _err, br, ost_bytes)
 
     def _on_start_live_lookup(self) -> None:
         raw = control_engine.normalize_code(self.inp_lookup.text())
