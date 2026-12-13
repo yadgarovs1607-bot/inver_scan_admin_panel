@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -724,8 +724,9 @@ class InverScanControlWindow(QMainWindow):
 
         self.btn_download_excel = QPushButton("📥 Скачать Excel")
         self.btn_download_excel.setVisible(False)
+        self.btn_download_excel.setEnabled(False)
         self.btn_download_excel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_download_excel.setToolTip("Скачать сводный Excel-файл филиала (как из бота)")
+        self.btn_download_excel.setToolTip("Доступно после завершения всех сеансов (100% загружено в бот)")
         self.btn_download_excel.clicked.connect(self._on_download_branch_excel)
 
         self.btn_force_upload = QPushButton("🏁 Закончить сеанс пересчётов")
@@ -882,9 +883,10 @@ class InverScanControlWindow(QMainWindow):
         kpi_row.setSpacing(12)
         c1, self.val_online = self._make_kpi_card("Онлайн ПК")
         c2, self.val_qty = self._make_kpi_card("Всего подсчитано (шт.)")
+        c_lsp, self.val_lsp = self._make_kpi_card("Сумма ЛСП")
         c3, self.val_rows = self._make_kpi_card("Всего строк")
         c4, self.val_uploaded = self._make_kpi_card("Загружено в бот")
-        for c in (c1, c2, c3, c4):
+        for c in (c1, c2, c_lsp, c3, c4):
             kpi_row.addWidget(c, 1)
         lay.addLayout(kpi_row)
 
@@ -905,9 +907,9 @@ class InverScanControlWindow(QMainWindow):
         lay.addLayout(bar)
 
         # Terminals Table (double-click row to inspect live items)
-        self.tbl_sessions = QTableWidget(0, 9)
+        self.tbl_sessions = QTableWidget(0, 10)
         self.tbl_sessions.setHorizontalHeaderLabels([
-            "", "Отдел", "Локация", "Шт.", "Строк", "Неизв.", "Скорость / Активность", "Статус", "Управление"
+            "", "Отдел", "Локация", "Шт.", "Сумма ЛСП", "Строк", "Неизв.", "Скорость / Активность", "Статус", "Управление"
         ])
         prof_hdr = QTableWidgetItem("")
         prof_hdr.setIcon(make_profile_icon("#991B1B"))
@@ -929,7 +931,8 @@ class InverScanControlWindow(QMainWindow):
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
         hdr.setMinimumSectionSize(70)
         lay.addWidget(self.tbl_sessions, 1)
         return w
@@ -1054,10 +1057,6 @@ class InverScanControlWindow(QMainWindow):
         top.addWidget(btn_ref_map)
         lay.addLayout(top)
 
-        legend = QLabel("🟢 Завершено   •   🟡 Сейчас считают   •   🔴 Пропущен (нет сканов)   •   ⚪ Пусто/Блок   •   Нажмите на стеллаж для просмотра товаров")
-        legend.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
-        lay.addWidget(legend)
-
         self.map_scroll = QScrollArea()
         self.map_scroll.setWidgetResizable(True)
         self.map_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1102,6 +1101,7 @@ class InverScanControlWindow(QMainWindow):
         self.lbl_branch_pill.setVisible(True)
         self.btn_switch_branch.setVisible(True)
         self.btn_download_excel.setVisible(True)
+        self.btn_download_excel.setEnabled(False)
         self.btn_force_upload.setVisible(True)
         self.btn_close_all.setVisible(True)
         self.progress_strip.setVisible(False)
@@ -1151,10 +1151,20 @@ class InverScanControlWindow(QMainWindow):
         summary = data.get("summary") or {}
         sessions = data.get("sessions") or []
 
+        up_cnt = int(summary.get("uploaded_count", 0) or 0)
+        tot_sess = int(summary.get("total_sessions", 0) or 0)
         self.val_online.setText(str(summary.get("online_count", 0)))
         self.val_qty.setText(fmt_qty(summary.get("total_qty", 0)))
+        self.val_lsp.setText(fmt_qty(round(float(summary.get("total_lsp", 0) or 0))))
         self.val_rows.setText(fmt_qty(summary.get("total_rows", 0)))
-        self.val_uploaded.setText(f"{summary.get('uploaded_count', 0)} / {summary.get('total_sessions', 0)}")
+        self.val_uploaded.setText(f"{up_cnt} / {tot_sess}")
+        all_done = (tot_sess > 0 and up_cnt >= tot_sess)
+        self.btn_download_excel.setEnabled(all_done)
+        self.btn_download_excel.setToolTip(
+            "Скачать сводный Excel-файл филиала"
+            if all_done
+            else f"Доступно после завершения всех сеансов ({up_cnt} / {tot_sess} загружено)"
+        )
         self.lbl_last_sync.setText(f"Обновлено: {time.strftime('%H:%M:%S')} • Живой эфир")
 
         self.tbl_sessions.setRowCount(len(sessions))
@@ -1191,6 +1201,7 @@ class InverScanControlWindow(QMainWindow):
                 str(s.get("target_dept") or "—"),
                 shelf_name,
                 fmt_qty(s.get("total_qty", 0)),
+                fmt_qty(round(float(s.get("total_lsp", 0) or 0))),
                 str(s.get("total_rows", 0)),
                 str(s.get("unknown_rows", 0)),
                 act_txt,
@@ -1198,11 +1209,10 @@ class InverScanControlWindow(QMainWindow):
             ]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(v)
-                if c in (3, 4, 5):
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if c == 6 and is_idle_warn:
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c == 7 and is_idle_warn:
                     item.setForeground(QColor("#B45309"))
-                if c == 7:
+                if c == 8:
                     item.setForeground(QColor(st_col))
                     f = item.font()
                     f.setBold(True)
@@ -1244,7 +1254,7 @@ class InverScanControlWindow(QMainWindow):
             a_lay.addWidget(btn_msg, 1)
             a_lay.addWidget(btn_lock, 1)
             a_lay.addWidget(btn_del, 1)
-            self.tbl_sessions.setCellWidget(r, 8, act_w)
+            self.tbl_sessions.setCellWidget(r, 9, act_w)
             self.tbl_sessions.setRowHeight(r, 46)
 
         if self.tabs.currentIndex() == 2:
@@ -1273,7 +1283,7 @@ class InverScanControlWindow(QMainWindow):
         text, ok = QInputDialog.getText(
             self,
             "💬 Сообщение на ПК",
-            f"Введите сообщение для «{target_label}» (появится на экране Child):",
+            f"Введите сообщение для «{target_label}»:",
         )
         if not ok or not text.strip():
             return
@@ -1369,10 +1379,24 @@ class InverScanControlWindow(QMainWindow):
                 num_lbl = str(cell["num"]) if cell.get("num") else loc
                 st = cell["status"]
                 qty_s = "—" if st == "missing" else f"{fmt_qty(cell['qty'])}"
-                btn = QPushButton(f"{num_lbl}\n{qty_s}")
-                btn.setMinimumSize(62, 54)
+                btn = QPushButton("")
+                btn.setMinimumSize(66, 58)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.setStyleSheet(tile_styles.get(st, tile_styles["locked"]))
+                b_lay = QVBoxLayout(btn)
+                b_lay.setContentsMargins(4, 4, 4, 4)
+                b_lay.setSpacing(1)
+                lbl_num = QLabel(num_lbl)
+                lbl_num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl_num.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                lbl_num.setStyleSheet("background: transparent; border: none; color: #DC2626; font-size: 13pt; font-weight: 900;")
+                lbl_q = QLabel(qty_s)
+                lbl_q.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl_q.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+                qty_col = {"done": "#14532D", "active": "#92400E", "missing": "#991B1B"}.get(st, "#475569")
+                lbl_q.setStyleSheet(f"background: transparent; border: none; color: {qty_col}; font-size: 9pt; font-weight: 700;")
+                b_lay.addWidget(lbl_num)
+                b_lay.addWidget(lbl_q)
                 emps = ", ".join(cell.get("employees") or [])
                 tip_qty = "Пропущен (0 шт)" if st == "missing" else f"{fmt_qty(cell['qty'])} шт"
                 btn.setToolTip(f"{loc} • {tip_qty}" + (f" • {emps}" if emps else ""))
