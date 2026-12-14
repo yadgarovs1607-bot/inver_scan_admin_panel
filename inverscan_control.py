@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
@@ -85,6 +85,8 @@ class SessionItemsDialog(QDialog):
         super().__init__(parent)
         self._sid = session_id
         self._items: List[dict] = []
+        self._last_sig: tuple = ()
+        self._loading: bool = False
         self._workers: List[WorkerThread] = []
         self.setWindowTitle(f"👁 Сеанс: {employee} ({shelf})")
         self.resize(960, 580)
@@ -116,14 +118,21 @@ class SessionItemsDialog(QDialog):
         self.tbl.setAlternatingRowColors(True)
         self.tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
+        self.tbl.verticalHeader().setDefaultSectionSize(30)
         h = self.tbl.horizontalHeader()
-        h.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         h.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        h.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        self.tbl.setColumnWidth(0, 78)
+        self.tbl.setColumnWidth(1, 138)
+        self.tbl.setColumnWidth(2, 132)
+        self.tbl.setColumnWidth(4, 148)
+        self.tbl.setColumnWidth(5, 72)
+        self.tbl.setColumnWidth(6, 108)
         lay.addWidget(self.tbl, 1)
 
         btn_close = QPushButton("Закрыть")
@@ -139,21 +148,37 @@ class SessionItemsDialog(QDialog):
         self._load()
 
     def _load(self) -> None:
+        if self._loading:
+            return
+        self._loading = True
         self.btn_ref.setEnabled(False)
         w = WorkerThread(control_engine.fetch_session_items, self._sid)
         self._workers.append(w)
 
         def _ok(data: dict) -> None:
+            self._loading = False
             self.btn_ref.setEnabled(True)
             sess = data.get("session") or {}
-            self._items = data.get("items") or []
+            items = data.get("items") or []
             emp = sess.get("employee") or "—"
-            tot = fmt_qty(sess.get("total_qty", sum(float(x.get("quantity") or 0) for x in self._items)))
-            unk = sess.get("unknown_rows", sum(1 for x in self._items if not x.get("is_known")))
-            self.lbl_info.setText(f"👤 {emp}  •  Строк: {len(self._items)}  •  Всего: {tot} шт.  •  Неизв.: {unk}")
-            self._render_filtered()
+            tot_num = float(sess.get("total_qty", sum(float(x.get("quantity") or 0) for x in items)))
+            tot = fmt_qty(tot_num)
+            unk = int(sess.get("unknown_rows", sum(1 for x in items if not x.get("is_known"))))
+            self.lbl_info.setText(f"👤 {emp}  •  Строк: {len(items)}  •  Всего: {tot} шт.  •  Неизв.: {unk}")
+            sig = (
+                len(items),
+                round(tot_num, 3),
+                unk,
+                items[-1].get("barcode", "") if items else "",
+                items[-1].get("quantity", 0) if items else 0,
+            )
+            if sig != self._last_sig:
+                self._items = items
+                self._last_sig = sig
+                self._render_filtered()
 
         def _err(e: str) -> None:
+            self._loading = False
             self.btn_ref.setEnabled(True)
             self.lbl_info.setText(f"Ошибка: {e}")
 
@@ -179,25 +204,35 @@ class SessionItemsDialog(QDialog):
                 if q not in hay:
                     continue
             rows.append(it)
-        self.tbl.setRowCount(len(rows))
-        for r, it in enumerate(rows):
-            known = bool(it.get("is_known"))
-            vals = [
-                str(it.get("location") or ""),
-                str(it.get("barcode") or ""),
-                str(it.get("article") or ""),
-                str(it.get("product_name") or "Неизвестный товар"),
-                str(it.get("department") or ""),
-                fmt_qty(it.get("quantity", 0)),
-                "✅ Известен" if known else "⚠ Неизв.",
-            ]
-            for c, v in enumerate(vals):
-                cell = QTableWidgetItem(v)
-                if c == 5:
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if c == 6:
-                    cell.setForeground(QColor("#15803D" if known else "#DC2626"))
-                self.tbl.setItem(r, c, cell)
+        vbar = self.tbl.verticalScrollBar()
+        scroll_pos = vbar.value() if vbar else 0
+        self.tbl.setUpdatesEnabled(False)
+        try:
+            self.tbl.setRowCount(len(rows))
+            c_ok = QColor("#15803D")
+            c_unk = QColor("#DC2626")
+            for r, it in enumerate(rows):
+                known = bool(it.get("is_known"))
+                vals = (
+                    str(it.get("location") or ""),
+                    str(it.get("barcode") or ""),
+                    str(it.get("article") or ""),
+                    str(it.get("product_name") or "Неизвестный товар"),
+                    str(it.get("department") or ""),
+                    fmt_qty(it.get("quantity", 0)),
+                    "✅ Известен" if known else "⚠ Неизв.",
+                )
+                for c, v in enumerate(vals):
+                    cell = QTableWidgetItem(v)
+                    if c == 5:
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    elif c == 6:
+                        cell.setForeground(c_ok if known else c_unk)
+                    self.tbl.setItem(r, c, cell)
+        finally:
+            self.tbl.setUpdatesEnabled(True)
+            if vbar:
+                vbar.setValue(min(scroll_pos, vbar.maximum()))
 
 
 class LocationItemsDialog(QDialog):
@@ -224,13 +259,19 @@ class LocationItemsDialog(QDialog):
         self.tbl.setAlternatingRowColors(True)
         self.tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
+        self.tbl.verticalHeader().setDefaultSectionSize(30)
         h = self.tbl.horizontalHeader()
-        h.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         h.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        h.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        h.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        self.tbl.setColumnWidth(0, 145)
+        self.tbl.setColumnWidth(1, 138)
+        self.tbl.setColumnWidth(2, 132)
+        self.tbl.setColumnWidth(4, 145)
+        self.tbl.setColumnWidth(5, 72)
         lay.addWidget(self.tbl, 1)
 
         btn_close = QPushButton("Закрыть")
