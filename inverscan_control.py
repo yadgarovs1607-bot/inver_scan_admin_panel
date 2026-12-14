@@ -50,6 +50,14 @@ def fmt_qty(val: float) -> str:
     return f"{v:,.2f}".replace(",", " ")
 
 
+def fmt_money(val: float) -> str:
+    try:
+        v = float(val or 0.0)
+    except Exception:
+        return "0"
+    return f"{int(round(v)):,}".replace(",", " ")
+
+
 def fmt_ago(sec: int) -> str:
     if sec < 0 or sec >= 9000:
         return "—"
@@ -1855,31 +1863,36 @@ class InverScanControlWindow(QMainWindow):
             return
         self.btn_peresort_refresh.setEnabled(False)
         self.lbl_peresort_summary.setText("⏳ Загрузка живых сканов филиала и расчёт пересорта...")
+        branch = self._current_branch
+        ost_snap = dict(self._ostatka_map)
+        cat_snap = dict(self._catalog_by_bc)
+        cur_dept = self.cmb_peresort_dept.currentData() or ""
 
-        def _ok(data: dict) -> None:
+        def _fetch_and_compute() -> tuple:
+            data = control_engine.fetch_branch_items(branch)
+            raw_items = data.get("items") or []
+            res = control_engine.compute_live_discrepancies_and_peresort(
+                raw_items, ost_snap, cat_snap, dept_filter=cur_dept
+            )
+            return raw_items, res
+
+        def _ok(payload: tuple) -> None:
             self.btn_peresort_refresh.setEnabled(True)
-            self._peresort_raw_items = data.get("items") or []
-            self._recompute_peresort_view()
+            try:
+                raw_items, res = payload
+                self._peresort_raw_items = raw_items
+                self._apply_peresort_result(res, cur_dept)
+            except Exception as exc:
+                self.lbl_peresort_summary.setText(f"❌ Ошибка расчёта: {exc}")
 
         def _err(e: str) -> None:
             self.btn_peresort_refresh.setEnabled(True)
             self.lbl_peresort_summary.setText(f"❌ Ошибка загрузки: {e}")
 
-        self._start_worker(control_engine.fetch_branch_items, _ok, _err, self._current_branch)
+        self._start_worker(_fetch_and_compute, _ok, _err)
 
-    def _recompute_peresort_view(self) -> None:
-        if not self._ostatka_map:
-            return
-        cur_dept = self.cmb_peresort_dept.currentData() or ""
-        res = control_engine.compute_live_discrepancies_and_peresort(
-            self._peresort_raw_items,
-            self._ostatka_map,
-            self._catalog_by_bc,
-            dept_filter=cur_dept,
-        )
+    def _apply_peresort_result(self, res: dict, cur_dept: str = "") -> None:
         self._peresort_result = res
-
-        # Update department list without triggering loop
         depts = res.get("departments") or []
         if depts and self.cmb_peresort_dept.count() <= 1:
             self.cmb_peresort_dept.blockSignals(True)
@@ -1898,6 +1911,18 @@ class InverScanControlWindow(QMainWindow):
             f"🔀 Авто-Пересорт: {sm.get('peresort_cnt',0)} пар ({fmt_qty(sm.get('peresort_qty',0))} шт / {fmt_money(sm.get('peresort_lsp',0))})"
         )
         self._render_peresort_table()
+
+    def _recompute_peresort_view(self) -> None:
+        if not self._ostatka_map:
+            return
+        cur_dept = self.cmb_peresort_dept.currentData() or ""
+        res = control_engine.compute_live_discrepancies_and_peresort(
+            self._peresort_raw_items,
+            self._ostatka_map,
+            self._catalog_by_bc,
+            dept_filter=cur_dept,
+        )
+        self._apply_peresort_result(res, cur_dept)
 
     def _render_peresort_table(self) -> None:
         res = self._peresort_result or {}
