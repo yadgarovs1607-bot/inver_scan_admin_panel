@@ -1,7 +1,7 @@
 [Setup]
 AppId={{8F3D9E21-4B6A-4E77-9C12-55B81A3D9101}
 AppName=InverScan Control
-AppVersion=1.0.1
+AppVersion=1.0.2
 AppPublisher=Старший аудитор — Джураев Сардор
 DefaultDirName={autopf}\InverScanControl
 DefaultGroupName=InverScan Control
