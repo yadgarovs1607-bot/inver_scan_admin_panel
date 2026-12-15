@@ -363,13 +363,17 @@ def run_branch_reconcile(branch: str, ostatka_bytes: bytes, target_dept: str = "
     return base64.b64decode(b64), str(data.get("filename") or f"Sverka_{branch}.xlsx"), (data.get("stats") or {})
 
 
-def send_admin_message(message: str, branch: str, session_id: str = "") -> dict:
-    """Отправляет мгновенное сообщение на 1 ПК (session_id) или на все ПК филиала."""
+def get_cloud_base_url() -> str:
+    cfg = load_config()
+    return str(cfg.get("cloud_base_url") or "https://inverscan-bot.onrender.com").rstrip("/")
+
+
+def send_admin_message(message: str, branch: str) -> dict:
+    """Отправляет мгновенное сообщение на все активные ПК филиала."""
     return _api_post(
         "/api/admin/session-action",
         {
             "action": "send_msg",
-            "session_id": session_id,
             "branch": branch,
             "message": message.strip(),
         },

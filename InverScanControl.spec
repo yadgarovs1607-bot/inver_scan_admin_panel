@@ -8,7 +8,7 @@ a = Analysis(
         ('config.json', '.'),
         ('assets/inverscan_control.ico', 'assets'),
     ],
-    hiddenimports=['openpyxl', 'PySide6.QtNetwork'],
+    hiddenimports=['openpyxl', 'PySide6.QtNetwork', 'control_engine', 'ui_icons', 'updater'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

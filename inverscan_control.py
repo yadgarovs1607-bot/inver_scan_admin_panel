@@ -34,8 +34,9 @@ from PySide6.QtWidgets import (
 )
 
 import control_engine
+from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "1.0.1"
 from ui_icons import apply_fusion_palette, make_icon
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
@@ -411,631 +412,664 @@ class CircularSyncSpinner(QWidget):
 
 
 # =============================================================================
-# Crimson-Red Executive Themes (Light White Canvas + Optional Dark Mode)
+# Classic Win32 Enterprise Themes (Variant B — Light & Dark, Zero SaaS Pills)
 # =============================================================================
 LIGHT_QSS = """
 QMainWindow, QDialog, QMessageBox {
-    background: #F1F5F9;
-    color: #0F172A;
-    font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 9.5pt;
+    background: #F0F0F0;
+    color: #1F1F1F;
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-size: 9pt;
 }
 QWidget {
-    color: #0F172A;
-    font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 9.5pt;
+    color: #1F1F1F;
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-size: 9pt;
+}
+QScrollArea {
+    background: #F0F0F0;
+    border: none;
 }
 QFrame#Sidebar {
-    background: #F8FAFC;
-    border-right: 1px solid #E2E8F0;
+    background: #EAEAEA;
+    border-right: 1px solid #C8C8C8;
 }
 QFrame#TopBar, QFrame#WorkspaceBar {
-    background: #FFFFFF;
-    border-bottom: 1px solid #E2E8F0;
+    background: #F5F5F5;
+    border-bottom: 1px solid #C8C8C8;
+}
+QFrame#WinStatusBar {
+    background: #EAEAEA;
+    border-top: 1px solid #C8C8C8;
+}
+QLabel#StatusPane {
+    color: #333333;
+    font-size: 8.5pt;
+    padding: 0 8px;
+}
+QFrame#StatusSep {
+    background: #C8C8C8;
+    max-width: 1px;
+    min-width: 1px;
 }
 QFrame#Card {
     background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 14px;
+    border: 1px solid #C8C8C8;
+    border-radius: 2px;
 }
 QFrame#KpiCard {
     background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
+    border: 1px solid #C8C8C8;
+    border-radius: 2px;
 }
 QFrame#TableCard {
     background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
+    border: 1px solid #B8B8B8;
+    border-radius: 2px;
 }
 QFrame#ProgressStrip {
-    background: #EFF6FF;
-    border-bottom: 1px solid #BFDBFE;
+    background: #E5F1FB;
+    border-bottom: 1px solid #99C7EB;
 }
 QFrame#SidebarDivider {
-    background: #E2E8F0;
+    background: #C8C8C8;
     max-height: 1px;
     min-height: 1px;
 }
 QLabel#BrandBadge {
-    background: #DC2626;
+    background: #B91C1C;
     color: #FFFFFF;
-    border-radius: 8px;
-    font-size: 10.5pt;
+    border: 1px solid #991B1B;
+    border-radius: 2px;
+    font-size: 9.5pt;
     font-weight: 800;
 }
 QLabel#BrandTitle {
-    color: #0F172A;
-    font-size: 11.5pt;
-    font-weight: 800;
+    color: #111827;
+    font-size: 10.5pt;
+    font-weight: 700;
 }
 QLabel#BrandSub {
-    color: #64748B;
+    color: #555555;
     font-size: 8pt;
     font-weight: 500;
 }
 QLabel#NavSection {
-    color: #64748B;
+    color: #555555;
     font-size: 7.5pt;
     font-weight: 700;
-    letter-spacing: 0.8px;
-    padding: 4px 10px 2px 10px;
-}
-QLabel#DangerSection {
-    color: #DC2626;
-    font-size: 7.5pt;
-    font-weight: 700;
-    letter-spacing: 0.8px;
-    padding: 4px 10px 2px 10px;
+    letter-spacing: 0.6px;
+    padding: 4px 6px 2px 6px;
 }
 QPushButton#BranchSelectorBtn {
     background: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 11px;
-    padding: 9px 12px;
+    color: #1F1F1F;
+    border: 1px solid #ADADAD;
+    border-radius: 2px;
+    padding: 6px 8px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#BranchSelectorBtn:hover {
-    background: #F8FAFC;
-    border-color: #DC2626;
+    background: #E5F1FB;
+    border-color: #0078D7;
 }
 QPushButton#NavPill {
     background: transparent;
-    color: #475569;
+    color: #1F1F1F;
     border: 1px solid transparent;
-    border-radius: 17px;
-    padding: 8px 12px;
+    border-radius: 2px;
+    padding: 6px 8px;
     text-align: left;
     font-size: 9pt;
     font-weight: 600;
 }
 QPushButton#NavPill:hover {
-    background: #EEF2F6;
-    color: #0F172A;
+    background: #E0E0E0;
+    border-color: #C8C8C8;
 }
 QPushButton#NavPill[active="true"] {
-    background: #FEF2F2;
-    color: #B91C1C;
+    background: #FFFFFF;
+    color: #005A9E;
+    border: 1px solid #0078D7;
+    border-left: 3px solid #005A9E;
     font-weight: 700;
 }
 QPushButton#NavPrimary {
-    background: #2563EB;
+    background: #005A9E;
     color: #FFFFFF;
-    border: none;
-    border-radius: 11px;
-    padding: 9px 12px;
+    border: 1px solid #004578;
+    border-radius: 2px;
+    padding: 7px 9px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#NavPrimary:hover {
-    background: #1D4ED8;
+    background: #006CBE;
 }
 QPushButton#NavPrimary:disabled {
-    background: #93C5FD;
-    color: #EFF6FF;
+    background: #A0C4E2;
+    border-color: #8FB4D4;
+    color: #F0F6FA;
 }
 QPushButton#NavDanger {
-    background: transparent;
-    color: #DC2626;
-    border: 1px solid transparent;
-    border-radius: 17px;
-    padding: 8px 12px;
+    background: #F5F5F5;
+    color: #B91C1C;
+    border: 1px solid #D4A5A5;
+    border-radius: 2px;
+    padding: 6px 9px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#NavDanger:hover {
-    background: #FEF2F2;
-    border-color: #FECACA;
-    color: #B91C1C;
+    background: #FEE2E2;
+    border-color: #B91C1C;
+    color: #991B1B;
 }
 QPushButton {
-    background: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 8px;
-    padding: 6px 13px;
+    background: #E1E1E1;
+    color: #1F1F1F;
+    border: 1px solid #ADADAD;
+    border-radius: 2px;
+    padding: 5px 12px;
+    min-height: 24px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: #F8FAFC;
-    border-color: #94A3B8;
+    background: #E5F1FB;
+    border-color: #0078D7;
+}
+QPushButton:pressed {
+    background: #CCE4F7;
+    border-color: #005499;
 }
 QPushButton:disabled {
-    background: #F1F5F9;
-    color: #94A3B8;
-    border-color: #E2E8F0;
+    background: #EAEAEA;
+    color: #8A8A8A;
+    border-color: #CCCCCC;
 }
 QPushButton#PrimaryBtn {
-    background: #2563EB;
+    background: #005A9E;
     color: #FFFFFF;
-    border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
+    border: 1px solid #004578;
+    border-radius: 2px;
+    padding: 6px 14px;
     font-weight: 700;
 }
 QPushButton#PrimaryBtn:hover {
-    background: #1D4ED8;
+    background: #006CBE;
 }
 QPushButton#DangerPrimary {
-    background: #DC2626;
+    background: #B91C1C;
     color: #FFFFFF;
-    border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
+    border: 1px solid #991B1B;
+    border-radius: 2px;
+    padding: 6px 14px;
     font-weight: 700;
 }
 QPushButton#DangerPrimary:hover {
-    background: #B91C1C;
+    background: #DC2626;
+}
+QPushButton#DangerPrimary:disabled {
+    background: #DCA5A5;
+    border-color: #C99090;
+    color: #FFFFFF;
 }
 QPushButton#IconBtn {
     background: transparent;
-    color: #64748B;
+    color: #444444;
     border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 4px;
+    border-radius: 2px;
+    padding: 3px;
+    min-height: 0px;
 }
 QPushButton#IconBtn:hover {
-    background: #E2E8F0;
-    color: #0F172A;
+    background: #DCDCDC;
+    border-color: #B8B8B8;
+    color: #111111;
 }
-QPushButton#TableActionBtn {
-    background: #FFFFFF;
-    color: #334155;
-    border: 1px solid #E2E8F0;
-    padding: 4px 9px;
-    border-radius: 7px;
-    font-size: 8.5pt;
-    font-weight: 600;
-    min-height: 26px;
-}
-QPushButton#TableActionBtn:hover {
-    background: #F1F5F9;
-    border-color: #CBD5E1;
-    color: #0F172A;
-}
-QPushButton#TableDangerBtn {
+QPushButton#TableDeleteXBtn {
     background: transparent;
-    color: #DC2626;
+    color: #B91C1C;
     border: 1px solid transparent;
-    padding: 4px 6px;
-    border-radius: 7px;
-    min-height: 26px;
-    min-width: 28px;
+    border-radius: 2px;
+    padding: 0px;
+    min-height: 22px;
+    min-width: 24px;
+    max-width: 24px;
+    font-size: 9.5pt;
+    font-weight: 800;
 }
-QPushButton#TableDangerBtn:hover {
-    background: #FEF2F2;
-    border-color: #FECACA;
+QPushButton#TableDeleteXBtn:hover {
+    background: #FEE2E2;
+    border-color: #DC2626;
+    color: #991B1B;
 }
 QLineEdit, QComboBox {
     background: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 8px;
-    padding: 7px 11px;
-    font-size: 9.5pt;
+    color: #1F1F1F;
+    border: 1px solid #A0A0A0;
+    border-radius: 2px;
+    padding: 4px 8px;
+    min-height: 22px;
+    font-size: 9pt;
 }
 QLineEdit:focus, QComboBox:focus {
-    border: 2px solid #2563EB;
+    border: 1px solid #0078D7;
 }
 QComboBox::drop-down {
-    border: none;
-    width: 26px;
+    border-left: 1px solid #C8C8C8;
+    background: #EAEAEA;
+    width: 22px;
 }
 QComboBox QAbstractItemView {
     background: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    selection-background-color: #EFF6FF;
-    selection-color: #1D4ED8;
+    color: #1F1F1F;
+    border: 1px solid #A0A0A0;
+    selection-background-color: #CCE8FF;
+    selection-color: #000000;
     outline: 0;
 }
 QCheckBox {
-    color: #0F172A;
+    color: #1F1F1F;
     spacing: 6px;
 }
 QTableWidget, QTableView {
     background: #FFFFFF;
-    alternate-background-color: #F8FAFC;
-    color: #0F172A;
-    gridline-color: #F1F5F9;
+    alternate-background-color: #F7F7F7;
+    color: #1F1F1F;
+    gridline-color: #DCDCDC;
     border: none;
-    selection-background-color: #EFF6FF;
-    selection-color: #0F172A;
+    selection-background-color: #CCE8FF;
+    selection-color: #000000;
     outline: 0;
 }
 QHeaderView::section {
-    background: #F8FAFC;
-    color: #64748B;
+    background: #EAEAEA;
+    color: #222222;
     border: none;
-    border-right: 1px solid #F1F5F9;
-    border-bottom: 1px solid #E2E8F0;
-    padding: 8px 10px;
+    border-right: 1px solid #C8C8C8;
+    border-bottom: 1px solid #B0B0B0;
+    padding: 5px 8px;
     font-weight: 700;
     font-size: 8pt;
 }
 QScrollBar:vertical {
-    background: transparent;
-    width: 8px;
-    margin: 2px;
+    background: #F0F0F0;
+    width: 12px;
+    border-left: 1px solid #DCDCDC;
 }
 QScrollBar::handle:vertical {
-    background: #CBD5E1;
-    border-radius: 4px;
+    background: #C2C2C2;
     min-height: 28px;
+    margin: 1px;
 }
-QScrollBar::handle:vertical:hover { background: #94A3B8; }
+QScrollBar::handle:vertical:hover { background: #9E9E9E; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar:horizontal {
-    background: transparent;
-    height: 8px;
-    margin: 2px;
+    background: #F0F0F0;
+    height: 12px;
+    border-top: 1px solid #DCDCDC;
 }
 QScrollBar::handle:horizontal {
-    background: #CBD5E1;
-    border-radius: 4px;
+    background: #C2C2C2;
     min-width: 28px;
+    margin: 1px;
 }
+QScrollBar::handle:horizontal:hover { background: #9E9E9E; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QProgressBar {
-    background: #DBEAFE;
-    border: 1px solid #93C5FD;
-    border-radius: 6px;
+    background: #FFFFFF;
+    border: 1px solid #A0A0A0;
+    border-radius: 2px;
     text-align: center;
-    color: #1E3A8A;
+    color: #111827;
     font-weight: 700;
-    height: 20px;
+    height: 18px;
 }
 QProgressBar::chunk {
-    background: #2563EB;
-    border-radius: 5px;
+    background: #005A9E;
 }
 QToolTip {
-    background: #0F172A;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    border-radius: 6px;
-    padding: 5px 8px;
+    background: #FFFFE1;
+    color: #000000;
+    border: 1px solid #767676;
+    padding: 4px 6px;
     font-size: 8.5pt;
 }
 """
 
 DARK_QSS = """
 QMainWindow, QDialog, QMessageBox {
-    background: #0B1120;
-    color: #F8FAFC;
-    font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 9.5pt;
+    background: #1E1E1E;
+    color: #E5E7EB;
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-size: 9pt;
 }
 QWidget {
-    color: #F8FAFC;
-    font-family: "Segoe UI", Arial, sans-serif;
-    font-size: 9.5pt;
+    color: #E5E7EB;
+    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-size: 9pt;
+}
+QScrollArea {
+    background: #1E1E1E;
+    border: none;
 }
 QFrame#Sidebar {
-    background: #0F172A;
-    border-right: 1px solid #1E293B;
+    background: #252526;
+    border-right: 1px solid #3E3E42;
 }
 QFrame#TopBar, QFrame#WorkspaceBar {
-    background: #151E32;
-    border-bottom: 1px solid #1E293B;
+    background: #2D2D30;
+    border-bottom: 1px solid #3E3E42;
+}
+QFrame#WinStatusBar {
+    background: #252526;
+    border-top: 1px solid #3E3E42;
+}
+QLabel#StatusPane {
+    color: #CCCCCC;
+    font-size: 8.5pt;
+    padding: 0 8px;
+}
+QFrame#StatusSep {
+    background: #3E3E42;
+    max-width: 1px;
+    min-width: 1px;
 }
 QFrame#Card {
-    background: #151E32;
-    border: 1px solid #263449;
-    border-radius: 14px;
+    background: #252526;
+    border: 1px solid #3E3E42;
+    border-radius: 2px;
 }
 QFrame#KpiCard {
-    background: #151E32;
-    border: 1px solid #263449;
-    border-radius: 12px;
+    background: #252526;
+    border: 1px solid #3E3E42;
+    border-radius: 2px;
 }
 QFrame#TableCard {
-    background: #151E32;
-    border: 1px solid #263449;
-    border-radius: 12px;
+    background: #1E1E1E;
+    border: 1px solid #3E3E42;
+    border-radius: 2px;
 }
 QFrame#ProgressStrip {
-    background: #172554;
-    border-bottom: 1px solid #1E40AF;
+    background: #1C2F4A;
+    border-bottom: 1px solid #0E639C;
 }
 QFrame#SidebarDivider {
-    background: #1E293B;
+    background: #3E3E42;
     max-height: 1px;
     min-height: 1px;
 }
 QLabel#BrandBadge {
-    background: #DC2626;
+    background: #B91C1C;
     color: #FFFFFF;
-    border-radius: 8px;
-    font-size: 10.5pt;
+    border: 1px solid #DC2626;
+    border-radius: 2px;
+    font-size: 9.5pt;
     font-weight: 800;
 }
 QLabel#BrandTitle {
-    color: #F8FAFC;
-    font-size: 11.5pt;
-    font-weight: 800;
+    color: #F3F4F6;
+    font-size: 10.5pt;
+    font-weight: 700;
 }
 QLabel#BrandSub {
-    color: #94A3B8;
+    color: #9CA3AF;
     font-size: 8pt;
     font-weight: 500;
 }
 QLabel#NavSection {
-    color: #64748B;
+    color: #9CA3AF;
     font-size: 7.5pt;
     font-weight: 700;
-    letter-spacing: 0.8px;
-    padding: 4px 10px 2px 10px;
-}
-QLabel#DangerSection {
-    color: #F87171;
-    font-size: 7.5pt;
-    font-weight: 700;
-    letter-spacing: 0.8px;
-    padding: 4px 10px 2px 10px;
+    letter-spacing: 0.6px;
+    padding: 4px 6px 2px 6px;
 }
 QPushButton#BranchSelectorBtn {
-    background: #151E32;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    border-radius: 11px;
-    padding: 9px 12px;
+    background: #1E1E1E;
+    color: #F3F4F6;
+    border: 1px solid #4D4D52;
+    border-radius: 2px;
+    padding: 6px 8px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#BranchSelectorBtn:hover {
-    background: #1E293B;
-    border-color: #EF4444;
+    background: #2D2D30;
+    border-color: #0E639C;
 }
 QPushButton#NavPill {
     background: transparent;
-    color: #CBD5E1;
+    color: #D4D4D4;
     border: 1px solid transparent;
-    border-radius: 17px;
-    padding: 8px 12px;
+    border-radius: 2px;
+    padding: 6px 8px;
     text-align: left;
     font-size: 9pt;
     font-weight: 600;
 }
 QPushButton#NavPill:hover {
-    background: #1E293B;
-    color: #F8FAFC;
+    background: #333337;
+    border-color: #4D4D52;
+    color: #FFFFFF;
 }
 QPushButton#NavPill[active="true"] {
-    background: rgba(220, 38, 38, 0.16);
-    color: #FCA5A5;
+    background: #1B2838;
+    color: #93C5FD;
+    border: 1px solid #0E639C;
+    border-left: 3px solid #3B82F6;
     font-weight: 700;
 }
 QPushButton#NavPrimary {
-    background: #2563EB;
+    background: #0E639C;
     color: #FFFFFF;
-    border: none;
-    border-radius: 11px;
-    padding: 9px 12px;
+    border: 1px solid #1177BB;
+    border-radius: 2px;
+    padding: 7px 9px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#NavPrimary:hover {
-    background: #3B82F6;
+    background: #1177BB;
 }
 QPushButton#NavPrimary:disabled {
-    background: #1E3A8A;
-    color: #93C5FD;
+    background: #26465E;
+    border-color: #2E526E;
+    color: #8BA9C2;
 }
 QPushButton#NavDanger {
-    background: transparent;
+    background: #2A1E1E;
     color: #F87171;
-    border: 1px solid transparent;
-    border-radius: 17px;
-    padding: 8px 12px;
+    border: 1px solid #6B2B2B;
+    border-radius: 2px;
+    padding: 6px 9px;
     text-align: left;
     font-size: 9pt;
     font-weight: 700;
 }
 QPushButton#NavDanger:hover {
-    background: rgba(220, 38, 38, 0.16);
-    border-color: rgba(239, 68, 68, 0.4);
+    background: #3F1D1D;
+    border-color: #EF4444;
     color: #FCA5A5;
 }
 QPushButton {
-    background: #1E293B;
-    color: #E2E8F0;
-    border: 1px solid #334155;
-    border-radius: 8px;
-    padding: 6px 13px;
+    background: #333337;
+    color: #E5E7EB;
+    border: 1px solid #4D4D52;
+    border-radius: 2px;
+    padding: 5px 12px;
+    min-height: 24px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: #263449;
-    border-color: #475569;
+    background: #3E3E42;
+    border-color: #0E639C;
     color: #FFFFFF;
+}
+QPushButton:pressed {
+    background: #2A2A2D;
 }
 QPushButton:disabled {
-    background: #111827;
-    color: #475569;
-    border-color: #1E293B;
+    background: #252526;
+    color: #6B7280;
+    border-color: #333337;
 }
 QPushButton#PrimaryBtn {
-    background: #2563EB;
+    background: #0E639C;
     color: #FFFFFF;
-    border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
+    border: 1px solid #1177BB;
+    border-radius: 2px;
+    padding: 6px 14px;
     font-weight: 700;
 }
 QPushButton#PrimaryBtn:hover {
-    background: #3B82F6;
+    background: #1177BB;
 }
 QPushButton#DangerPrimary {
-    background: #DC2626;
+    background: #B91C1C;
     color: #FFFFFF;
-    border: none;
-    border-radius: 8px;
-    padding: 8px 16px;
+    border: 1px solid #DC2626;
+    border-radius: 2px;
+    padding: 6px 14px;
     font-weight: 700;
 }
 QPushButton#DangerPrimary:hover {
-    background: #EF4444;
+    background: #DC2626;
+}
+QPushButton#DangerPrimary:disabled {
+    background: #4C2525;
+    border-color: #5C2F2F;
+    color: #9CA3AF;
 }
 QPushButton#IconBtn {
     background: transparent;
-    color: #94A3B8;
+    color: #A0A0A0;
     border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 4px;
+    border-radius: 2px;
+    padding: 3px;
+    min-height: 0px;
 }
 QPushButton#IconBtn:hover {
-    background: #1E293B;
-    color: #F8FAFC;
-}
-QPushButton#TableActionBtn {
-    background: #1E293B;
-    color: #CBD5E1;
-    border: 1px solid #334155;
-    padding: 4px 9px;
-    border-radius: 7px;
-    font-size: 8.5pt;
-    font-weight: 600;
-    min-height: 26px;
-}
-QPushButton#TableActionBtn:hover {
-    background: #263449;
-    border-color: #475569;
+    background: #3E3E42;
+    border-color: #555558;
     color: #FFFFFF;
 }
-QPushButton#TableDangerBtn {
+QPushButton#TableDeleteXBtn {
     background: transparent;
     color: #F87171;
     border: 1px solid transparent;
-    padding: 4px 6px;
-    border-radius: 7px;
-    min-height: 26px;
-    min-width: 28px;
+    border-radius: 2px;
+    padding: 0px;
+    min-height: 22px;
+    min-width: 24px;
+    max-width: 24px;
+    font-size: 9.5pt;
+    font-weight: 800;
 }
-QPushButton#TableDangerBtn:hover {
-    background: rgba(220, 38, 38, 0.18);
-    border-color: rgba(239, 68, 68, 0.45);
+QPushButton#TableDeleteXBtn:hover {
+    background: rgba(220, 38, 38, 0.22);
+    border-color: #EF4444;
+    color: #FCA5A5;
 }
 QLineEdit, QComboBox {
-    background: #0F172A;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    border-radius: 8px;
-    padding: 7px 11px;
-    font-size: 9.5pt;
+    background: #1E1E1E;
+    color: #F3F4F6;
+    border: 1px solid #4D4D52;
+    border-radius: 2px;
+    padding: 4px 8px;
+    min-height: 22px;
+    font-size: 9pt;
 }
 QLineEdit:focus, QComboBox:focus {
-    border: 2px solid #3B82F6;
+    border: 1px solid #0E639C;
 }
 QComboBox::drop-down {
-    border: none;
-    width: 26px;
+    border-left: 1px solid #3E3E42;
+    background: #2D2D30;
+    width: 22px;
 }
 QComboBox QAbstractItemView {
-    background: #151E32;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    selection-background-color: #1E3A8A;
+    background: #252526;
+    color: #F3F4F6;
+    border: 1px solid #4D4D52;
+    selection-background-color: #094771;
     selection-color: #FFFFFF;
     outline: 0;
 }
 QCheckBox {
-    color: #F8FAFC;
+    color: #E5E7EB;
     spacing: 6px;
 }
 QTableWidget, QTableView {
-    background: #151E32;
-    alternate-background-color: #111827;
-    color: #E2E8F0;
-    gridline-color: #1E293B;
+    background: #1E1E1E;
+    alternate-background-color: #232325;
+    color: #E5E7EB;
+    gridline-color: #333337;
     border: none;
-    selection-background-color: #1E3A8A;
+    selection-background-color: #094771;
     selection-color: #FFFFFF;
     outline: 0;
 }
 QHeaderView::section {
-    background: #111827;
-    color: #94A3B8;
+    background: #2D2D30;
+    color: #CCCCCC;
     border: none;
-    border-right: 1px solid #1E293B;
-    border-bottom: 1px solid #263449;
-    padding: 8px 10px;
+    border-right: 1px solid #3E3E42;
+    border-bottom: 1px solid #4D4D52;
+    padding: 5px 8px;
     font-weight: 700;
     font-size: 8pt;
 }
 QScrollBar:vertical {
-    background: transparent;
-    width: 8px;
-    margin: 2px;
+    background: #1E1E1E;
+    width: 12px;
+    border-left: 1px solid #333337;
 }
 QScrollBar::handle:vertical {
-    background: #334155;
-    border-radius: 4px;
+    background: #424245;
     min-height: 28px;
+    margin: 1px;
 }
-QScrollBar::handle:vertical:hover { background: #475569; }
+QScrollBar::handle:vertical:hover { background: #5A5A5E; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar:horizontal {
-    background: transparent;
-    height: 8px;
-    margin: 2px;
+    background: #1E1E1E;
+    height: 12px;
+    border-top: 1px solid #333337;
 }
 QScrollBar::handle:horizontal {
-    background: #334155;
-    border-radius: 4px;
+    background: #424245;
     min-width: 28px;
+    margin: 1px;
 }
+QScrollBar::handle:horizontal:hover { background: #5A5A5E; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QProgressBar {
-    background: #1E3A8A;
-    border: 1px solid #2563EB;
-    border-radius: 6px;
+    background: #1E1E1E;
+    border: 1px solid #4D4D52;
+    border-radius: 2px;
     text-align: center;
-    color: #EFF6FF;
+    color: #F3F4F6;
     font-weight: 700;
-    height: 20px;
+    height: 18px;
 }
 QProgressBar::chunk {
-    background: #3B82F6;
-    border-radius: 5px;
+    background: #0E639C;
 }
 QToolTip {
-    background: #1E293B;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    border-radius: 6px;
-    padding: 5px 8px;
+    background: #252526;
+    color: #F3F4F6;
+    border: 1px solid #4D4D52;
+    padding: 4px 6px;
     font-size: 8.5pt;
 }
 """
-
 
 # =============================================================================
 # Main Window: InverScan Control (Parent / Senior Auditor Dashboard)
@@ -1122,16 +1156,18 @@ class PinDialog(QDialog):
 
 
 class InverScanControlWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, on_release_single_instance: Optional[Callable[[], None]] = None) -> None:
         super().__init__()
-        self.setWindowTitle("InverScan Control — Панель управления филиалом")
-        self.resize(1280, 800)
-        self.setMinimumSize(1024, 660)
+        self.setWindowTitle(f"InverScan Control v{APP_VERSION} — Панель управления филиалом")
+        self.resize(1280, 780)
+        self.setMinimumSize(820, 520)
 
         ico = control_engine.BUNDLE_DIR / "assets" / "inverscan_control.ico"
         if ico.exists():
             self.setWindowIcon(QIcon(str(ico)))
 
+        self._on_release_single_instance = on_release_single_instance
+        self._update_check_worker: Optional[UpdateCheckWorker] = None
         self._workers: List[QThread] = []
         self._current_branch: str = ""
         self._dark_mode: bool = bool(control_engine.load_prefs().get("dark_mode", False))
@@ -1146,6 +1182,7 @@ class InverScanControlWindow(QMainWindow):
         self._upload_poll_started: float = 0.0
         self._lookup_countdown_sec: int = 0
         self._pending_lookup_query: str = ""
+        self._manual_refresh_pending: bool = False
 
         self._build_ui()
         self._apply_theme(self._dark_mode)
@@ -1160,13 +1197,41 @@ class InverScanControlWindow(QMainWindow):
         self._upload_timer.setInterval(1_500)
         self._upload_timer.timeout.connect(self._poll_force_upload_progress)
 
-        # 1s countdown timer for 10-second live ostatka lookup sync
+        # 10-second live ostatka lookup sync
         self._lookup_refresh_in_progress: bool = False
         self._lookup_timer = QTimer(self)
         self._lookup_timer.setInterval(10_000)
         self._lookup_timer.timeout.connect(self._refresh_active_lookup)
 
         self._load_initial_data()
+        # Check for mandatory cloud update right at startup
+        QTimer.singleShot(250, self._check_cloud_update)
+
+    def _check_cloud_update(self) -> None:
+        base_url = control_engine.get_cloud_base_url()
+        if not base_url:
+            return
+        w = UpdateCheckWorker(base_url, "admin", APP_VERSION, timeout=5, parent=self)
+        self._update_check_worker = w
+
+        def _on_avail(manifest: dict) -> None:
+            self._poll_timer.stop()
+            self._upload_timer.stop()
+            self._lookup_timer.stop()
+            dlg = MandatoryUpdateDialog(
+                parent=self,
+                manifest=manifest,
+                app_name="InverScan Control",
+                app_kind="admin",
+                current_version=APP_VERSION,
+                dark_mode=self._dark_mode,
+                before_launch=self._on_release_single_instance,
+            )
+            dlg.exec()
+
+        w.update_available.connect(_on_avail)
+        w.finished.connect(w.deleteLater)
+        w.start()
 
     def _start_worker(self, fn: Callable, on_ok: Callable, on_err: Callable, *args, **kwargs) -> None:
         w = WorkerThread(fn, *args, **kwargs)
@@ -1195,7 +1260,7 @@ class InverScanControlWindow(QMainWindow):
         self._sidebar_collapsed = False
         self._active_tab_idx = 0
 
-        # Stacked pages: 0 = Modern Start / Branch Selector, 1 = Sidebar Control Center
+        # Stacked pages: 0 = Classic Win32 Branch Selector, 1 = Classic Win32 Control Center
         self.stack = QStackedWidget()
         self.page_select = self._build_select_page()
         self.page_control = self._build_control_page()
@@ -1203,24 +1268,52 @@ class InverScanControlWindow(QMainWindow):
         self.stack.addWidget(self.page_control)
         main_lay.addWidget(self.stack, 1)
 
+        # Classic Windows Status Bar
+        sbar = QFrame()
+        sbar.setObjectName("WinStatusBar")
+        sbar.setFixedHeight(25)
+        sb_lay = QHBoxLayout(sbar)
+        sb_lay.setContentsMargins(6, 0, 8, 0)
+        sb_lay.setSpacing(0)
+
+        self.lbl_status_main = QLabel("Готов к работе")
+        self.lbl_status_main.setObjectName("StatusPane")
+        sep1 = QFrame()
+        sep1.setObjectName("StatusSep")
+        sep1.setFixedHeight(15)
+        self.lbl_status_branch = QLabel("Филиал не выбран")
+        self.lbl_status_branch.setObjectName("StatusPane")
+        sep2 = QFrame()
+        sep2.setObjectName("StatusSep")
+        sep2.setFixedHeight(15)
+        self.lbl_status_ver = QLabel(f"InverScan Control v{APP_VERSION}")
+        self.lbl_status_ver.setObjectName("StatusPane")
+
+        sb_lay.addWidget(self.lbl_status_main, 1)
+        sb_lay.addWidget(sep1)
+        sb_lay.addWidget(self.lbl_status_branch)
+        sb_lay.addWidget(sep2)
+        sb_lay.addWidget(self.lbl_status_ver)
+        main_lay.addWidget(sbar)
+
     def _build_select_page(self) -> QWidget:
         page = QWidget()
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Clean top strip on Start Page matching new design language
+        # Classic Win32 Top Bar on Start Page
         top = QFrame()
         top.setObjectName("TopBar")
-        top.setFixedHeight(54)
+        top.setFixedHeight(42)
         t_lay = QHBoxLayout(top)
-        t_lay.setContentsMargins(20, 8, 20, 8)
-        t_lay.setSpacing(10)
+        t_lay.setContentsMargins(12, 4, 12, 4)
+        t_lay.setSpacing(8)
 
         badge = QLabel("IC")
         badge.setObjectName("BrandBadge")
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedSize(32, 32)
+        badge.setFixedSize(26, 26)
         lbl_brand = QLabel("InverScan Control")
         lbl_brand.setObjectName("BrandTitle")
         lbl_ver = QLabel(f"v{APP_VERSION}")
@@ -1228,14 +1321,14 @@ class InverScanControlWindow(QMainWindow):
 
         self.btn_start_theme = QPushButton()
         self.btn_start_theme.setObjectName("IconBtn")
-        self.btn_start_theme.setFixedSize(32, 32)
+        self.btn_start_theme.setFixedSize(28, 28)
         self.btn_start_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start_theme.setToolTip("Тёмная / светлая тема")
         self.btn_start_theme.clicked.connect(self._toggle_dark_mode)
 
         self.btn_start_about = QPushButton()
         self.btn_start_about.setObjectName("IconBtn")
-        self.btn_start_about.setFixedSize(32, 32)
+        self.btn_start_about.setFixedSize(28, 28)
         self.btn_start_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start_about.setToolTip("О программе")
         self.btn_start_about.clicked.connect(self._show_about_dialog)
@@ -1248,50 +1341,66 @@ class InverScanControlWindow(QMainWindow):
         t_lay.addWidget(self.btn_start_about)
         outer.addWidget(top)
 
+        # Scrollable non-reflowing container (shows scrollbars if window shrinks)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+
         body = QWidget()
+        body.setMinimumSize(560, 360)
         lay = QVBoxLayout(body)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.setContentsMargins(20, 20, 20, 20)
 
         card = QFrame()
         card.setObjectName("Card")
-        card.setFixedWidth(500)
+        card.setFixedWidth(480)
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(34, 32, 34, 30)
-        c_lay.setSpacing(14)
+        c_lay.setContentsMargins(24, 20, 24, 20)
+        c_lay.setSpacing(10)
 
         lbl_kicker = QLabel("ПАНЕЛЬ СТАРШЕГО АУДИТОРА")
-        lbl_kicker.setStyleSheet("color: #DC2626; font-size: 8pt; font-weight: 800; letter-spacing: 1px;")
+        lbl_kicker.setStyleSheet("color: #B91C1C; font-size: 8pt; font-weight: 700; letter-spacing: 0.6px;")
         lbl_h = QLabel("Выберите филиал для контроля")
-        lbl_h.setStyleSheet("font-size: 16pt; font-weight: 800;")
+        lbl_h.setStyleSheet("font-size: 13pt; font-weight: 700;")
         lbl_desc = QLabel(
-            "Живой мониторинг всех ПК филиала, блокировка терминалов, сверка с остатками 1С и автоматический поиск пересорта."
+            "Живой мониторинг всех ПК филиала, карта стеллажей, сверка с остатками 1С и управление инвентаризацией."
         )
         lbl_desc.setWordWrap(True)
-        lbl_desc.setStyleSheet("color: #64748B; font-size: 9.5pt;")
+        lbl_desc.setStyleSheet("color: #6B7280; font-size: 9pt;")
+
+        div_start = QFrame()
+        div_start.setObjectName("SidebarDivider")
+
+        lbl_br_field = QLabel("Филиал:")
+        lbl_br_field.setStyleSheet("font-size: 8.5pt; font-weight: 700;")
 
         self.cmb_branch = QComboBox()
-        self.cmb_branch.setMinimumHeight(42)
+        self.cmb_branch.setFixedHeight(32)
 
         self.btn_enter_branch = QPushButton("Открыть контроль филиала →")
         self.btn_enter_branch.setObjectName("PrimaryBtn")
-        self.btn_enter_branch.setMinimumHeight(42)
+        self.btn_enter_branch.setFixedHeight(34)
         self.btn_enter_branch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enter_branch.clicked.connect(self._enter_selected_branch)
 
         self.lbl_catalog_info = QLabel("Синхронизация каталога с сервером...")
-        self.lbl_catalog_info.setStyleSheet("color: #64748B; font-size: 8.5pt;")
+        self.lbl_catalog_info.setStyleSheet("color: #6B7280; font-size: 8pt;")
 
         c_lay.addWidget(lbl_kicker)
         c_lay.addWidget(lbl_h)
         c_lay.addWidget(lbl_desc)
-        c_lay.addSpacing(6)
+        c_lay.addWidget(div_start)
+        c_lay.addWidget(lbl_br_field)
         c_lay.addWidget(self.cmb_branch)
-        c_lay.addWidget(self.btn_enter_branch)
         c_lay.addSpacing(4)
+        c_lay.addWidget(self.btn_enter_branch)
+        c_lay.addSpacing(2)
         c_lay.addWidget(self.lbl_catalog_info)
 
         lay.addWidget(card)
-        outer.addWidget(body, 1)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
         return page
 
     def _build_control_page(self) -> QWidget:
@@ -1300,22 +1409,22 @@ class InverScanControlWindow(QMainWindow):
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
 
-        # ---- LEFT SIDEBAR (Google Drive style, collapsible) ----
+        # ---- LEFT SIDEBAR (Classic Win32 Collapsible Frame) ----
         self.sidebar = QFrame()
         self.sidebar.setObjectName("Sidebar")
-        self.sidebar.setFixedWidth(252)
+        self.sidebar.setFixedWidth(236)
         sb = QVBoxLayout(self.sidebar)
-        sb.setContentsMargins(10, 12, 10, 10)
-        sb.setSpacing(6)
+        sb.setContentsMargins(8, 8, 8, 8)
+        sb.setSpacing(5)
 
         # Brand Header + Collapse
         hdr_row = QHBoxLayout()
-        hdr_row.setContentsMargins(4, 0, 2, 6)
-        hdr_row.setSpacing(8)
+        hdr_row.setContentsMargins(2, 0, 0, 4)
+        hdr_row.setSpacing(7)
         sb_badge = QLabel("IC")
         sb_badge.setObjectName("BrandBadge")
         sb_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sb_badge.setFixedSize(32, 32)
+        sb_badge.setFixedSize(28, 28)
         self.sb_brand_box = QWidget()
         bb_lay = QVBoxLayout(self.sb_brand_box)
         bb_lay.setContentsMargins(0, 0, 0, 0)
@@ -1329,7 +1438,7 @@ class InverScanControlWindow(QMainWindow):
 
         self.btn_collapse = QPushButton()
         self.btn_collapse.setObjectName("IconBtn")
-        self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setFixedSize(26, 26)
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setToolTip("Свернуть / развернуть панель")
         self.btn_collapse.clicked.connect(self._toggle_sidebar)
@@ -1339,16 +1448,16 @@ class InverScanControlWindow(QMainWindow):
         hdr_row.addWidget(self.btn_collapse)
         sb.addLayout(hdr_row)
 
-        # Clickable Branch Selector Pill (replaces redundant "Сменить филиал" button!)
+        # Clickable Branch Selector Button
         self.btn_branch_pill = QPushButton("  (S01) Филиал")
         self.btn_branch_pill.setObjectName("BranchSelectorBtn")
         self.btn_branch_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_branch_pill.setToolTip("Нажмите, чтобы сменить филиал")
         self.btn_branch_pill.clicked.connect(self._go_branch_select)
         sb.addWidget(self.btn_branch_pill)
-        sb.addSpacing(6)
+        sb.addSpacing(4)
 
-        # Section: Monitoring
+        # Section: Monitoring (Peresort tab hidden from UI for future releases)
         self.lbl_sec_mon = QLabel("МОНИТОРИНГ")
         self.lbl_sec_mon.setObjectName("NavSection")
         sb.addWidget(self.lbl_sec_mon)
@@ -1358,7 +1467,6 @@ class InverScanControlWindow(QMainWindow):
             ("Живой контроль", "radio", 0),
             ("Живая сверка 1С", "scale", 1),
             ("Карта стеллажей", "grid", 2),
-            ("Сверка и пересорт", "swap", 3),
         ]
         for label, icon_name, idx in nav_defs:
             btn = QPushButton(f"  {label}")
@@ -1371,9 +1479,9 @@ class InverScanControlWindow(QMainWindow):
 
         div1 = QFrame()
         div1.setObjectName("SidebarDivider")
-        sb.addSpacing(6)
-        sb.addWidget(div1)
         sb.addSpacing(4)
+        sb.addWidget(div1)
+        sb.addSpacing(2)
 
         # Section: Safe Tools + Primary Finish
         self.lbl_sec_tools = QLabel("ИНСТРУМЕНТЫ")
@@ -1392,7 +1500,7 @@ class InverScanControlWindow(QMainWindow):
         self.btn_msg_all.setObjectName("NavPill")
         self.btn_msg_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_msg_all.setToolTip("Отправить мгновенное сообщение на экраны всех активных ПК филиала")
-        self.btn_msg_all.clicked.connect(lambda: self._on_send_message("", "все ПК филиала"))
+        self.btn_msg_all.clicked.connect(self._on_send_message_all)
         sb.addWidget(self.btn_msg_all)
 
         sb.addSpacing(4)
@@ -1405,15 +1513,11 @@ class InverScanControlWindow(QMainWindow):
 
         sb.addStretch(1)
 
-        # Isolated Danger Zone (Bottom)
+        # Bottom Close Branch button
         div2 = QFrame()
         div2.setObjectName("SidebarDivider")
         sb.addWidget(div2)
         sb.addSpacing(4)
-
-        self.lbl_sec_danger = QLabel("ОПАСНАЯ ЗОНА")
-        self.lbl_sec_danger.setObjectName("DangerSection")
-        sb.addWidget(self.lbl_sec_danger)
 
         self.btn_close_all = QPushButton("  Закрыть филиал")
         self.btn_close_all.setObjectName("NavDanger")
@@ -1422,28 +1526,28 @@ class InverScanControlWindow(QMainWindow):
         self.btn_close_all.clicked.connect(self._on_close_all_branch)
         sb.addWidget(self.btn_close_all)
 
-        # Footer Status + Theme + About
+        # Footer Sync + Theme + About (i button only, no Author label)
         div3 = QFrame()
         div3.setObjectName("SidebarDivider")
         sb.addSpacing(4)
         sb.addWidget(div3)
 
         foot = QHBoxLayout()
-        foot.setContentsMargins(4, 4, 2, 0)
-        foot.setSpacing(6)
+        foot.setContentsMargins(2, 2, 0, 0)
+        foot.setSpacing(4)
         self.lbl_last_sync = QLabel("Ожидание...")
-        self.lbl_last_sync.setStyleSheet("color: #64748B; font-size: 8pt; font-weight: 600;")
+        self.lbl_last_sync.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
 
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconBtn")
-        self.btn_theme.setFixedSize(28, 28)
+        self.btn_theme.setFixedSize(26, 26)
         self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_theme.setToolTip("Тёмная / светлая тема")
         self.btn_theme.clicked.connect(self._toggle_dark_mode)
 
         self.btn_about = QPushButton()
         self.btn_about.setObjectName("IconBtn")
-        self.btn_about.setFixedSize(28, 28)
+        self.btn_about.setFixedSize(26, 26)
         self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_about.setToolTip("О программе")
         self.btn_about.clicked.connect(self._show_about_dialog)
@@ -1455,32 +1559,39 @@ class InverScanControlWindow(QMainWindow):
 
         shell.addWidget(self.sidebar)
 
-        # ---- RIGHT WORKSPACE ----
+        # ---- RIGHT WORKSPACE (Minimal adaptivity: fixed min width inside QScrollArea) ----
+        ws_scroll = QScrollArea()
+        ws_scroll.setWidgetResizable(True)
+        ws_scroll.setFrameShape(QFrame.Shape.NoFrame)
+
         ws = QWidget()
+        ws.setMinimumWidth(940)
         ws_lay = QVBoxLayout(ws)
         ws_lay.setContentsMargins(0, 0, 0, 0)
         ws_lay.setSpacing(0)
 
-        # Slim Workspace Header Bar
+        # Classic Win32 Workspace Toolbar
         wbar = QFrame()
         wbar.setObjectName("WorkspaceBar")
-        wbar.setFixedHeight(54)
+        wbar.setFixedHeight(42)
         wb_lay = QHBoxLayout(wbar)
-        wb_lay.setContentsMargins(20, 8, 20, 8)
-        wb_lay.setSpacing(10)
+        wb_lay.setContentsMargins(14, 4, 14, 4)
+        wb_lay.setSpacing(8)
 
         self.lbl_view_title = QLabel("Живой контроль")
-        self.lbl_view_title.setStyleSheet("font-size: 12.5pt; font-weight: 800;")
+        self.lbl_view_title.setStyleSheet("font-size: 11pt; font-weight: 700;")
 
         self.inp_live_search = QLineEdit()
         self.inp_live_search.setPlaceholderText("Поиск ПК, отдела, локации...")
-        self.inp_live_search.setFixedWidth(240)
+        self.inp_live_search.setFixedWidth(220)
+        self.inp_live_search.setFixedHeight(26)
         self.inp_live_search.setClearButtonEnabled(True)
         self.inp_live_search.textChanged.connect(self._filter_live_table)
 
         self.btn_refresh_now = QPushButton("  Обновить")
+        self.btn_refresh_now.setFixedHeight(26)
         self.btn_refresh_now.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_refresh_now.clicked.connect(self._refresh_branch_status)
+        self.btn_refresh_now.clicked.connect(self._on_manual_refresh)
 
         wb_lay.addWidget(self.lbl_view_title)
         wb_lay.addStretch(1)
@@ -1493,17 +1604,17 @@ class InverScanControlWindow(QMainWindow):
         self.progress_strip.setObjectName("ProgressStrip")
         self.progress_strip.setVisible(False)
         p_lay = QHBoxLayout(self.progress_strip)
-        p_lay.setContentsMargins(20, 8, 20, 8)
-        p_lay.setSpacing(12)
+        p_lay.setContentsMargins(14, 6, 14, 6)
+        p_lay.setSpacing(10)
 
         self.lbl_progress_msg = QLabel("Отправка команды всем терминалам...")
         self.lbl_progress_msg.setStyleSheet("font-weight: 700;")
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setMinimumWidth(280)
+        self.progress_bar.setMinimumWidth(260)
         btn_hide_prog = QPushButton("✕")
-        btn_hide_prog.setFixedWidth(28)
+        btn_hide_prog.setFixedSize(24, 24)
         btn_hide_prog.clicked.connect(lambda: self.progress_strip.setVisible(False))
 
         p_lay.addWidget(self.lbl_progress_msg, 1)
@@ -1511,25 +1622,24 @@ class InverScanControlWindow(QMainWindow):
         p_lay.addWidget(btn_hide_prog)
         ws_lay.addWidget(self.progress_strip)
 
-        # View Stack (replaces QTabWidget cleanly)
+        # View Stack (3 active tabs: Live, 1C Lookup, Shelf Map)
         self.view_stack = QStackedWidget()
         self.view_stack.addWidget(self._build_live_tab())
         self.view_stack.addWidget(self._build_lookup_tab())
         self.view_stack.addWidget(self._build_shelf_map_tab())
-        self.view_stack.addWidget(self._build_peresort_tab())
         ws_lay.addWidget(self.view_stack, 1)
 
-        shell.addWidget(ws, 1)
+        ws_scroll.setWidget(ws)
+        shell.addWidget(ws_scroll, 1)
         return page
 
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
         c = self._sidebar_collapsed
-        self.sidebar.setFixedWidth(68 if c else 252)
+        self.sidebar.setFixedWidth(56 if c else 236)
         self.sb_brand_box.setVisible(not c)
         self.lbl_sec_mon.setVisible(not c)
         self.lbl_sec_tools.setVisible(not c)
-        self.lbl_sec_danger.setVisible(not c)
         self.lbl_last_sync.setVisible(not c)
 
         if c:
@@ -1557,7 +1667,6 @@ class InverScanControlWindow(QMainWindow):
             "Живой контроль",
             "Живая сверка с 1С Остатками",
             "Карта стеллажей",
-            "Сверка и пересорт",
         ]
         self.lbl_view_title.setText(titles[idx] if 0 <= idx < len(titles) else "")
         self.inp_live_search.setVisible(idx == 0)
@@ -1584,22 +1693,22 @@ class InverScanControlWindow(QMainWindow):
 
     def _refresh_sidebar_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
-        muted = "#94A3B8" if dark else "#475569"
-        active_col = "#FCA5A5" if dark else "#B91C1C"
-        danger_col = "#F87171" if dark else "#DC2626"
-        green_col = "#34D399" if dark else "#059669"
+        muted = "#A0A0A0" if dark else "#444444"
+        active_col = "#93C5FD" if dark else "#005A9E"
+        danger_col = "#F87171" if dark else "#B91C1C"
+        green_col = "#34D399" if dark else "#107C41"
 
-        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 16))
-        self.btn_branch_pill.setIcon(make_icon("store", green_col, 16))
+        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 15))
+        self.btn_branch_pill.setIcon(make_icon("store", green_col, 15))
         for i, (btn, _lbl, ic) in enumerate(self._nav_buttons):
-            btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 16))
-        self.btn_download_excel.setIcon(make_icon("excel", green_col, 16))
-        self.btn_msg_all.setIcon(make_icon("megaphone", muted, 16))
-        self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 16))
-        self.btn_close_all.setIcon(make_icon("trash", danger_col, 16))
-        self.btn_refresh_now.setIcon(make_icon("refresh", muted, 15))
-        theme_ic = make_icon("sun" if dark else "moon", muted, 16)
-        info_ic = make_icon("info", muted, 16)
+            btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 15))
+        self.btn_download_excel.setIcon(make_icon("excel", green_col, 15))
+        self.btn_msg_all.setIcon(make_icon("megaphone", muted, 15))
+        self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 15))
+        self.btn_close_all.setIcon(make_icon("trash", danger_col, 15))
+        self.btn_refresh_now.setIcon(make_icon("refresh", muted, 14))
+        theme_ic = make_icon("sun" if dark else "moon", muted, 15)
+        info_ic = make_icon("info", muted, 15)
         self.btn_theme.setIcon(theme_ic)
         self.btn_about.setIcon(info_ic)
         self.btn_start_theme.setIcon(theme_ic)
@@ -1609,12 +1718,12 @@ class InverScanControlWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("KpiCard")
         l = QVBoxLayout(card)
-        l.setContentsMargins(16, 12, 16, 12)
-        l.setSpacing(4)
+        l.setContentsMargins(12, 8, 12, 8)
+        l.setSpacing(2)
         lbl_t = QLabel(label)
-        lbl_t.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 600;")
+        lbl_t.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
         lbl_v = QLabel("0")
-        lbl_v.setStyleSheet("font-size: 18pt; font-weight: 800;")
+        lbl_v.setStyleSheet("font-size: 15pt; font-weight: 700;")
         l.addWidget(lbl_t)
         l.addWidget(lbl_v)
         return card, lbl_v
@@ -1622,12 +1731,12 @@ class InverScanControlWindow(QMainWindow):
     def _build_live_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(20, 16, 20, 18)
-        lay.setSpacing(14)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(10)
 
-        # KPI Row
+        # Compact Classic Win32 KPI Row
         kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(12)
+        kpi_row.setSpacing(8)
         c1, self.val_online = self._make_kpi_card("Онлайн ПК")
         c2, self.val_qty = self._make_kpi_card("Всего подсчитано (шт.)")
         c_lsp, self.val_lsp = self._make_kpi_card("Сумма ЛСП")
@@ -1637,7 +1746,7 @@ class InverScanControlWindow(QMainWindow):
             kpi_row.addWidget(c, 1)
         lay.addLayout(kpi_row)
 
-        # Clean Card Container for Terminals Table
+        # Classic Enterprise Table Container (Double-click row to inspect; compact X at right edge)
         tbl_card = QFrame()
         tbl_card.setObjectName("TableCard")
         tc_lay = QVBoxLayout(tbl_card)
@@ -1646,7 +1755,7 @@ class InverScanControlWindow(QMainWindow):
 
         self.tbl_sessions = QTableWidget(0, 10)
         self.tbl_sessions.setHorizontalHeaderLabels([
-            "ОПЕРАТОР / ПК", "ОТДЕЛ", "ЛОКАЦИЯ", "ШТ.", "СУММА ЛСП", "СТРОК", "НЕИЗВ.", "СКОРОСТЬ", "СТАТУС", "УПРАВЛЕНИЕ"
+            "ОПЕРАТОР / ПК", "ОТДЕЛ", "ЛОКАЦИЯ", "ШТ.", "СУММА ЛСП", "СТРОК", "НЕИЗВ.", "СКОРОСТЬ", "СТАТУС", ""
         ])
         self.tbl_sessions.setAlternatingRowColors(True)
         self.tbl_sessions.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -1655,12 +1764,12 @@ class InverScanControlWindow(QMainWindow):
         self.tbl_sessions.cellDoubleClicked.connect(self._on_session_row_double_clicked)
         hdr = self.tbl_sessions.horizontalHeader()
         hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.tbl_sessions.setColumnWidth(0, 190)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for col_i in range(1, 9):
             hdr.setSectionResizeMode(col_i, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Stretch)
-        hdr.setMinimumSectionSize(64)
+        hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)
+        hdr.setMinimumSectionSize(36)
+        self.tbl_sessions.setColumnWidth(9, 36)
         tc_lay.addWidget(self.tbl_sessions, 1)
         lay.addWidget(tbl_card, 1)
         return w
@@ -2133,6 +2242,8 @@ class InverScanControlWindow(QMainWindow):
         self._current_branch = br
         self.btn_branch_pill.setText("" if self._sidebar_collapsed else f"  {br}")
         self.btn_branch_pill.setToolTip(f"{br} — нажмите, чтобы сменить филиал")
+        self.lbl_status_branch.setText(f"Филиал: {br}")
+        self.lbl_status_main.setText("Загрузка статуса филиала...")
         self.btn_download_excel.setEnabled(False)
         self.progress_strip.setVisible(False)
         self.stack.setCurrentWidget(self.page_control)
@@ -2154,33 +2265,82 @@ class InverScanControlWindow(QMainWindow):
         self._current_branch = ""
         self._ostatka_map = {}
         self._ostatka_meta = None
+        self.lbl_status_branch.setText("Филиал не выбран")
+        self.lbl_status_main.setText("Готов к работе")
         self.btn_run_sverka.setEnabled(False)
         self.progress_strip.setVisible(False)
         self.stack.setCurrentWidget(self.page_select)
         self._refresh_branches_dropdown()
 
     # =========================================================================
-    # Live 10s Branch Monitor & Session Actions
+    # Live 10s Branch Monitor & Immediate Manual Refresh
     # =========================================================================
-    def _refresh_branch_status(self) -> None:
+    def _on_manual_refresh(self) -> None:
+        """Мгновенное обновление всех актуальных данных по нажатию «Обновить»."""
         if not self._current_branch:
             return
+        # Перезапускаем 10-сек таймер с нуля, чтобы не было лишнего дубля
+        if self._poll_timer.isActive():
+            self._poll_timer.start()
+        self._manual_refresh_pending = True
+        self.btn_refresh_now.setEnabled(False)
+        self.btn_refresh_now.setText("  Обновление...")
+        self.lbl_status_main.setText("Обновление данных с сервера...")
+
+        self._refresh_branch_status(from_manual=True)
+        cur_idx = self.view_stack.currentIndex()
+        if cur_idx == 1 and self._pending_lookup_query:
+            self._refresh_active_lookup()
+        elif cur_idx == 2:
+            self._refresh_shelf_map()
+
+    def _finish_manual_refresh_ui(self, err_msg: str = "") -> None:
+        if self._manual_refresh_pending:
+            self._manual_refresh_pending = False
+            self.btn_refresh_now.setEnabled(True)
+            self.btn_refresh_now.setText("  Обновить")
+        if err_msg:
+            self.lbl_status_main.setText(f"Ошибка обновления: {err_msg}")
+        else:
+            self.lbl_status_main.setText(f"Обновлено: {time.strftime('%H:%M:%S')}")
+
+    def _refresh_branch_status(self, from_manual: bool = False) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
 
         def _ok(data: dict) -> None:
-            self._render_branch_status(data)
+            if self._current_branch != br:
+                self._finish_manual_refresh_ui()
+                return
+            self._render_branch_status(data, skip_shelf_map=from_manual)
+            self._finish_manual_refresh_ui()
 
         def _err(e: str) -> None:
-            self.lbl_last_sync.setText(f"Ошибка связи с сервером: {e}")
+            self.lbl_last_sync.setText(f"Ошибка связи")
+            self._finish_manual_refresh_ui(err_msg=e)
 
-        self._start_worker(control_engine.fetch_branch_status, _ok, _err, self._current_branch)
+        self._start_worker(control_engine.fetch_branch_status, _ok, _err, br)
 
-    def _render_branch_status(self, data: dict) -> None:
+    def _render_branch_status(self, data: dict, skip_shelf_map: bool = False) -> None:
+        # Авто-выход, если филиал был закрыт из Telegram-бота
+        if data.get("pin_set") is False and not (data.get("sessions") or []):
+            br_closed = self._current_branch
+            self._go_branch_select()
+            QMessageBox.information(
+                self,
+                "Филиал закрыт",
+                f"Инвентаризация по филиалу «{br_closed}» была закрыта администратором.",
+            )
+            return
+
         summary = data.get("summary") or {}
         sessions = data.get("sessions") or []
 
         up_cnt = int(summary.get("uploaded_count", 0) or 0)
         tot_sess = int(summary.get("total_sessions", 0) or 0)
-        self.val_online.setText(str(summary.get("online_count", 0)))
+        online_cnt = int(summary.get("online_count", 0) or 0)
+        self.val_online.setText(str(online_cnt))
         self.val_qty.setText(fmt_qty(summary.get("total_qty", 0)))
         self.val_lsp.setText(fmt_qty(round(float(summary.get("total_lsp", 0) or 0))))
         self.val_rows.setText(fmt_qty(summary.get("total_rows", 0)))
@@ -2192,33 +2352,33 @@ class InverScanControlWindow(QMainWindow):
             if all_done
             else f"Доступно после завершения всех сеансов ({up_cnt} / {tot_sess} загружено)"
         )
-        self.lbl_last_sync.setText(f"Эфир • {time.strftime('%H:%M:%S')}")
+        ts_now = time.strftime("%H:%M:%S")
+        self.lbl_last_sync.setText(f"Эфир • {ts_now}")
+        self.lbl_status_branch.setText(f"Филиал: {self._current_branch}  |  Онлайн: {online_cnt} / {tot_sess}")
 
         self.tbl_sessions.setRowCount(len(sessions))
         state_labels = {
             "scanning": ("🟢 Сканирует", "#15803D"),
             "idle": ("🟡 Пауза", "#B45309"),
-            "locked": ("🔒 Заблокирован", "#B91C1C"),
             "finished": ("✅ Закончено", "#15803D"),
-            "updated": ("🔄 Обновлено", "#1D4ED8"),
+            "updated": ("🔄 Обновлено", "#005A9E"),
             "uploaded": ("✅ Закончено", "#15803D"),
-            "offline": ("🔴 Офлайн", "#64748B"),
+            "offline": ("🔴 Офлайн", "#6B7280"),
         }
 
         self._last_sessions = sessions
-        idle_bg = QBrush(QColor("#422006" if self._dark_mode else "#FEF3C7"))
+        idle_bg = QBrush(QColor("#3D2C0A" if self._dark_mode else "#FFFBEB"))
 
         for r, s in enumerate(sessions):
             sid = s["session_id"]
             emp_name = str(s.get("employee") or "—")
             shelf_name = str(s.get("shelf") or s.get("loc_prefix") or "—")
-            is_locked = bool(s.get("is_locked"))
             st_key = s.get("state", "offline")
-            st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#64748B"))
+            st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#6B7280"))
 
             speed = float(s.get("speed_per_min") or 0.0)
             scan_ago = int(s.get("last_scan_sec") or 9999)
-            is_idle_warn = (st_key in ("idle", "scanning") and scan_ago >= 300 and scan_ago < 9000)
+            is_idle_warn = (st_key in ("idle", "scanning") and 300 <= scan_ago < 9000)
             act_txt = f"{speed:.1f} шт/мин • {fmt_ago(scan_ago)}"
             if is_idle_warn:
                 act_txt += " ⚠"
@@ -2236,7 +2396,11 @@ class InverScanControlWindow(QMainWindow):
             ]
             for c, v in enumerate(vals):
                 item = QTableWidgetItem(v)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+                    if c == 0
+                    else Qt.AlignmentFlag.AlignCenter
+                )
                 if c == 7 and is_idle_warn:
                     item.setForeground(QColor("#B45309"))
                 if c == 8:
@@ -2248,62 +2412,34 @@ class InverScanControlWindow(QMainWindow):
                     item.setBackground(idle_bg)
                 self.tbl_sessions.setItem(r, c, item)
 
-            # Action buttons cell: clean safe actions separated from Danger Delete icon
-            act_w = QWidget()
-            act_w.setStyleSheet("background: transparent;")
-            a_lay = QHBoxLayout(act_w)
-            a_lay.setContentsMargins(6, 5, 6, 5)
-            a_lay.setSpacing(5)
+            # Edge-aligned compact X delete button (double-click row opens SessionItemsDialog)
+            del_w = QWidget()
+            del_w.setStyleSheet("background: transparent;")
+            d_lay = QHBoxLayout(del_w)
+            d_lay.setContentsMargins(2, 2, 2, 2)
+            d_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            btn_view = QPushButton("Просмотр")
-            btn_view.setObjectName("TableActionBtn")
-            btn_view.setToolTip("Живой просмотр товаров сотрудника")
-            btn_view.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_view.clicked.connect(lambda _=False, s_id=sid, e=emp_name, sh=shelf_name: self._on_view_session(s_id, e, sh))
-
-            btn_msg = QPushButton("Чат")
-            btn_msg.setObjectName("TableActionBtn")
-            btn_msg.setToolTip(f"Отправить сообщение на ПК ({emp_name})")
-            btn_msg.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_msg.clicked.connect(lambda _=False, s_id=sid, e=emp_name: self._on_send_message(s_id, e))
-
-            btn_lock = QPushButton("Открыть" if is_locked else "Блок")
-            btn_lock.setObjectName("TableActionBtn")
-            btn_lock.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_lock.clicked.connect(lambda _=False, s_id=sid, lk=is_locked: self._on_toggle_lock(s_id, lk))
-
-            sep = QFrame()
-            sep.setFixedWidth(1)
-            sep.setFixedHeight(18)
-            sep.setStyleSheet("background: #334155;" if self._dark_mode else "background: #E2E8F0;")
-
-            btn_del = QPushButton()
-            btn_del.setObjectName("TableDangerBtn")
-            btn_del.setIcon(make_icon("trash", "#F87171" if self._dark_mode else "#DC2626", 15))
-            btn_del.setToolTip("Удалить сеанс (PIN)")
+            btn_del = QPushButton("✕")
+            btn_del.setObjectName("TableDeleteXBtn")
+            btn_del.setToolTip(f"Удалить сеанс «{emp_name}» (PIN)")
             btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
             btn_del.clicked.connect(lambda _=False, s_id=sid, emp=emp_name: self._on_delete_session(s_id, emp))
 
-            a_lay.addWidget(btn_view)
-            a_lay.addWidget(btn_msg)
-            a_lay.addWidget(btn_lock)
-            a_lay.addWidget(sep)
-            a_lay.addWidget(btn_del)
-            a_lay.addStretch(1)
-            self.tbl_sessions.setCellWidget(r, 9, act_w)
-            self.tbl_sessions.setRowHeight(r, 44)
+            d_lay.addWidget(btn_del)
+            self.tbl_sessions.setCellWidget(r, 9, del_w)
+            self.tbl_sessions.setRowHeight(r, 32)
 
         self._filter_live_table(self.inp_live_search.text())
-        if self.view_stack.currentIndex() == 2:
+        if not skip_shelf_map and self.view_stack.currentIndex() == 2:
             self._refresh_shelf_map()
 
     def _on_tab_changed(self, idx: int) -> None:
         if idx == 2 and self._current_branch:
             self._refresh_shelf_map()
-        elif idx == 3 and self._current_branch:
-            self._refresh_peresort_tab()
 
-    def _on_session_row_double_clicked(self, row: int, _col: int) -> None:
+    def _on_session_row_double_clicked(self, row: int, col: int) -> None:
+        if col == 9:
+            return
         if 0 <= row < len(self._last_sessions):
             s = self._last_sessions[row]
             self._on_view_session(
@@ -2316,13 +2452,13 @@ class InverScanControlWindow(QMainWindow):
         dlg = SessionItemsDialog(self, session_id, employee, shelf)
         dlg.exec()
 
-    def _on_send_message(self, session_id: str, target_label: str) -> None:
+    def _on_send_message_all(self) -> None:
         if not self._current_branch:
             return
         text, ok = QInputDialog.getText(
             self,
-            "💬 Сообщение на ПК",
-            f"Введите сообщение для «{target_label}»:",
+            "Сообщение на все ПК филиала",
+            f"Введите сообщение для всех активных ПК филиала «{self._current_branch}»:",
         )
         if not ok or not text.strip():
             return
@@ -2332,7 +2468,7 @@ class InverScanControlWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Сообщение отправлено",
-                f"✅ Сообщение отправлено ({target_label}, получателей: {cnt}).",
+                f"✅ Сообщение отправлено на все ПК филиала (получателей: {cnt}).",
             )
 
         self._start_worker(
@@ -2341,7 +2477,6 @@ class InverScanControlWindow(QMainWindow):
             lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
             text.strip(),
             self._current_branch,
-            session_id,
         )
 
     def _refresh_shelf_map(self) -> None:
@@ -2379,10 +2514,10 @@ class InverScanControlWindow(QMainWindow):
             return
 
         tile_styles = {
-            "done": "QPushButton { background: #DCFCE7; color: #14532D; border: 1.5px solid #16A34A; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #BBF7D0; }",
-            "active": "QPushButton { background: #FEF3C7; color: #92400E; border: 2px solid #D97706; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #FDE68A; }",
-            "missing": "QPushButton { background: #FEE2E2; color: #991B1B; border: 2px dashed #DC2626; border-radius: 8px; font-size: 9pt; font-weight: 800; padding: 4px; } QPushButton:hover { background: #FECACA; }",
-            "locked": "QPushButton { background: #F1F5F9; color: #475569; border: 1.5px solid #94A3B8; border-radius: 8px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #E2E8F0; }",
+            "done": "QPushButton { background: #DCFCE7; color: #14532D; border: 1px solid #16A34A; border-radius: 2px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #BBF7D0; }",
+            "active": "QPushButton { background: #FEF3C7; color: #92400E; border: 2px solid #D97706; border-radius: 2px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #FDE68A; }",
+            "missing": "QPushButton { background: #FEE2E2; color: #991B1B; border: 1px dashed #DC2626; border-radius: 2px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #FECACA; }",
+            "locked": "QPushButton { background: #EAEAEA; color: #4B5563; border: 1px solid #ADADAD; border-radius: 2px; font-size: 9pt; font-weight: 700; padding: 4px; } QPushButton:hover { background: #DCDCDC; }",
         }
 
         # Outer 3xN Parent Letter Matrix (A, B, C across top; D, E, F below...)
@@ -2454,17 +2589,6 @@ class InverScanControlWindow(QMainWindow):
             return
         dlg = LocationItemsDialog(self, self._current_branch, loc)
         dlg.exec()
-
-    def _on_toggle_lock(self, session_id: str, currently_locked: bool) -> None:
-        action = "unlock" if currently_locked else "lock"
-        self._start_worker(
-            control_engine.send_session_action,
-            lambda _r: self._refresh_branch_status(),
-            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
-            action,
-            session_id,
-            self._current_branch,
-        )
 
     def _on_delete_session(self, session_id: str, employee: str) -> None:
         ans = QMessageBox.question(
@@ -2568,7 +2692,7 @@ class InverScanControlWindow(QMainWindow):
             return
         ans = QMessageBox.warning(
             self,
-            "Закрыть филиал филиала",
+            "Закрыть филиал",
             f"Вы уверены, что хотите ПОЛНОСТЬЮ закрыть и очистить все сеансы филиала {self._current_branch}?\n\n"
             "• Все сеансы этого филиала будут удалены из Telegram-бота\n"
             "• На всех ПК филиала активные сеансы автоматически закроются и очистятся",
@@ -2964,7 +3088,14 @@ def main() -> None:
     ipc = QLocalServer()
     ipc.listen(SINGLE_INSTANCE_KEY)
 
-    win = InverScanControlWindow()
+    def _release_ipc() -> None:
+        try:
+            ipc.close()
+            QLocalServer.removeServer(SINGLE_INSTANCE_KEY)
+        except Exception:
+            pass
+
+    win = InverScanControlWindow(on_release_single_instance=_release_ipc)
 
     def _on_second() -> None:
         while ipc.hasPendingConnections():
