@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 import control_engine
 from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 from ui_icons import apply_fusion_palette, make_icon
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
