@@ -3,7 +3,7 @@
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 SINGLE_INSTANCE_KEY = "InverScanControl_SingleInstance_v1"
 
 
