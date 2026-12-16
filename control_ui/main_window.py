@@ -1,0 +1,503 @@
+"""Главное окно InverScan Control: каркас, боковая панель, статус-бар, темы и автообновление."""
+
+from typing import Callable, Dict, List, Optional
+
+from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+import control_engine
+from control_ui.constants import APP_VERSION
+from control_ui.dialogs import AboutDialog
+from control_ui.pages.branch_select import BranchSelectMixin
+from control_ui.pages.live_monitor import LiveMonitorMixin
+from control_ui.pages.lookup_1c import Lookup1CMixin
+from control_ui.pages.peresort_tab import PeresortTabMixin
+from control_ui.pages.shelf_map import ShelfMapMixin
+from control_ui.themes import DARK_QSS, LIGHT_QSS
+from control_ui.workers import WorkerThread
+from ui_icons import apply_fusion_palette, make_icon
+from updater import MandatoryUpdateDialog, UpdateCheckWorker
+
+
+class InverScanControlWindow(
+    BranchSelectMixin,
+    LiveMonitorMixin,
+    Lookup1CMixin,
+    ShelfMapMixin,
+    PeresortTabMixin,
+    QMainWindow,
+):
+    def __init__(self, on_release_single_instance: Optional[Callable[[], None]] = None) -> None:
+        super().__init__()
+        self.setWindowTitle(f"InverScan Control v{APP_VERSION} — Панель управления филиалом")
+        self.resize(1280, 780)
+        self.setMinimumSize(820, 520)
+
+        ico = control_engine.BUNDLE_DIR / "assets" / "inverscan_control.ico"
+        if ico.exists():
+            self.setWindowIcon(QIcon(str(ico)))
+
+        self._on_release_single_instance = on_release_single_instance
+        self._update_check_worker: Optional[UpdateCheckWorker] = None
+        self._workers: List[QThread] = []
+        self._current_branch: str = ""
+        self._dark_mode: bool = bool(control_engine.load_prefs().get("dark_mode", False))
+        self._catalog_by_bc: Dict[str, dict] = {}
+        self._catalog_by_art: Dict[str, dict] = {}
+        self._ostatka_map: Dict[str, dict] = {}
+        self._peresort_raw_items: List[dict] = []
+        self._peresort_result: dict = {}
+        self._ostatka_meta: Optional[dict] = None
+        self._last_sessions: List[dict] = []
+        self._upload_poll_active: bool = False
+        self._upload_poll_started: float = 0.0
+        self._lookup_countdown_sec: int = 0
+        self._pending_lookup_query: str = ""
+        self._manual_refresh_pending: bool = False
+
+        self._build_ui()
+        self._apply_theme(self._dark_mode)
+
+        # 10-second live refresh timer
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(10_000)
+        self._poll_timer.timeout.connect(self._refresh_branch_status)
+
+        # Fast 1.5s progress bar poll timer during Force Upload All
+        self._upload_timer = QTimer(self)
+        self._upload_timer.setInterval(1_500)
+        self._upload_timer.timeout.connect(self._poll_force_upload_progress)
+
+        # 10-second live ostatka lookup sync
+        self._lookup_refresh_in_progress: bool = False
+        self._lookup_timer = QTimer(self)
+        self._lookup_timer.setInterval(10_000)
+        self._lookup_timer.timeout.connect(self._refresh_active_lookup)
+
+        self._load_initial_data()
+        # Check for mandatory cloud update right at startup
+        QTimer.singleShot(250, self._check_cloud_update)
+
+    def _check_cloud_update(self) -> None:
+        base_url = control_engine.get_cloud_base_url()
+        if not base_url:
+            return
+        w = UpdateCheckWorker(base_url, "admin", APP_VERSION, timeout=5, parent=self)
+        self._update_check_worker = w
+
+        def _on_avail(manifest: dict) -> None:
+            self._poll_timer.stop()
+            self._upload_timer.stop()
+            self._lookup_timer.stop()
+            dlg = MandatoryUpdateDialog(
+                parent=self,
+                manifest=manifest,
+                app_name="InverScan Control",
+                app_kind="admin",
+                current_version=APP_VERSION,
+                dark_mode=self._dark_mode,
+                before_launch=self._on_release_single_instance,
+            )
+            dlg.exec()
+
+        w.update_available.connect(_on_avail)
+        w.finished.connect(w.deleteLater)
+        w.start()
+
+    def _start_worker(self, fn: Callable, on_ok: Callable, on_err: Callable, *args, **kwargs) -> None:
+        w = WorkerThread(fn, *args, **kwargs)
+        self._workers.append(w)
+
+        def _cleanup() -> None:
+            if w in self._workers:
+                self._workers.remove(w)
+            w.deleteLater()
+
+        w.finished_ok.connect(on_ok)
+        w.failed.connect(on_err)
+        w.finished.connect(_cleanup)
+        w.start()
+
+    # =========================================================================
+    # UI Construction
+    # =========================================================================
+    def _build_ui(self) -> None:
+        root = QWidget()
+        self.setCentralWidget(root)
+        main_lay = QVBoxLayout(root)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(0)
+
+        self._sidebar_collapsed = False
+        self._active_tab_idx = 0
+
+        # Stacked pages: 0 = Classic Win32 Branch Selector, 1 = Classic Win32 Control Center
+        self.stack = QStackedWidget()
+        self.page_select = self._build_select_page()
+        self.page_control = self._build_control_page()
+        self.stack.addWidget(self.page_select)
+        self.stack.addWidget(self.page_control)
+        main_lay.addWidget(self.stack, 1)
+
+        # Classic Windows Status Bar
+        sbar = QFrame()
+        sbar.setObjectName("WinStatusBar")
+        sbar.setFixedHeight(25)
+        sb_lay = QHBoxLayout(sbar)
+        sb_lay.setContentsMargins(6, 0, 8, 0)
+        sb_lay.setSpacing(0)
+
+        self.lbl_status_main = QLabel("Готов к работе")
+        self.lbl_status_main.setObjectName("StatusPane")
+        sep1 = QFrame()
+        sep1.setObjectName("StatusSep")
+        sep1.setFixedHeight(15)
+        self.lbl_status_branch = QLabel("Филиал не выбран")
+        self.lbl_status_branch.setObjectName("StatusPane")
+        sep2 = QFrame()
+        sep2.setObjectName("StatusSep")
+        sep2.setFixedHeight(15)
+        self.lbl_status_ver = QLabel(f"InverScan Control v{APP_VERSION}")
+        self.lbl_status_ver.setObjectName("StatusPane")
+
+        sb_lay.addWidget(self.lbl_status_main, 1)
+        sb_lay.addWidget(sep1)
+        sb_lay.addWidget(self.lbl_status_branch)
+        sb_lay.addWidget(sep2)
+        sb_lay.addWidget(self.lbl_status_ver)
+        main_lay.addWidget(sbar)
+
+    def _build_control_page(self) -> QWidget:
+        page = QWidget()
+        shell = QHBoxLayout(page)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+
+        # ---- LEFT SIDEBAR (Classic Win32 Collapsible Frame) ----
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setFixedWidth(236)
+        sb = QVBoxLayout(self.sidebar)
+        sb.setContentsMargins(8, 8, 8, 8)
+        sb.setSpacing(5)
+
+        # Brand Header + Collapse
+        hdr_row = QHBoxLayout()
+        hdr_row.setContentsMargins(2, 0, 0, 4)
+        hdr_row.setSpacing(7)
+        sb_badge = QLabel("IC")
+        sb_badge.setObjectName("BrandBadge")
+        sb_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sb_badge.setFixedSize(28, 28)
+        self.sb_brand_box = QWidget()
+        bb_lay = QVBoxLayout(self.sb_brand_box)
+        bb_lay.setContentsMargins(0, 0, 0, 0)
+        bb_lay.setSpacing(0)
+        lbl_bt = QLabel("InverScan Control")
+        lbl_bt.setObjectName("BrandTitle")
+        lbl_bs = QLabel(f"Панель аудитора • v{APP_VERSION}")
+        lbl_bs.setObjectName("BrandSub")
+        bb_lay.addWidget(lbl_bt)
+        bb_lay.addWidget(lbl_bs)
+
+        self.btn_collapse = QPushButton()
+        self.btn_collapse.setObjectName("IconBtn")
+        self.btn_collapse.setFixedSize(26, 26)
+        self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_collapse.setToolTip("Свернуть / развернуть панель")
+        self.btn_collapse.clicked.connect(self._toggle_sidebar)
+
+        hdr_row.addWidget(sb_badge)
+        hdr_row.addWidget(self.sb_brand_box, 1)
+        hdr_row.addWidget(self.btn_collapse)
+        sb.addLayout(hdr_row)
+
+        # Clickable Branch Selector Button
+        self.btn_branch_pill = QPushButton("  (S01) Филиал")
+        self.btn_branch_pill.setObjectName("BranchSelectorBtn")
+        self.btn_branch_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_branch_pill.setToolTip("Нажмите, чтобы сменить филиал")
+        self.btn_branch_pill.clicked.connect(self._go_branch_select)
+        sb.addWidget(self.btn_branch_pill)
+        sb.addSpacing(4)
+
+        # Section: Monitoring (Peresort tab hidden from UI for future releases)
+        self.lbl_sec_mon = QLabel("МОНИТОРИНГ")
+        self.lbl_sec_mon.setObjectName("NavSection")
+        sb.addWidget(self.lbl_sec_mon)
+
+        self._nav_buttons: list[tuple[QPushButton, str, str]] = []
+        nav_defs = [
+            ("Живой контроль", "radio", 0),
+            ("Живая сверка 1С", "scale", 1),
+            ("Карта стеллажей", "grid", 2),
+        ]
+        for label, icon_name, idx in nav_defs:
+            btn = QPushButton(f"  {label}")
+            btn.setObjectName("NavPill")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setProperty("active", idx == 0)
+            btn.clicked.connect(lambda _=False, i=idx: self._select_nav_tab(i))
+            sb.addWidget(btn)
+            self._nav_buttons.append((btn, label, icon_name))
+
+        div1 = QFrame()
+        div1.setObjectName("SidebarDivider")
+        sb.addSpacing(4)
+        sb.addWidget(div1)
+        sb.addSpacing(2)
+
+        # Section: Safe Tools + Primary Finish
+        self.lbl_sec_tools = QLabel("ИНСТРУМЕНТЫ")
+        self.lbl_sec_tools.setObjectName("NavSection")
+        sb.addWidget(self.lbl_sec_tools)
+
+        self.btn_download_excel = QPushButton("  Скачать Excel")
+        self.btn_download_excel.setObjectName("NavPill")
+        self.btn_download_excel.setEnabled(False)
+        self.btn_download_excel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_excel.setToolTip("Доступно после завершения всех сеансов (100% загружено в бот)")
+        self.btn_download_excel.clicked.connect(self._on_download_branch_excel)
+        sb.addWidget(self.btn_download_excel)
+
+        self.btn_msg_all = QPushButton("  Написать всем ПК")
+        self.btn_msg_all.setObjectName("NavPill")
+        self.btn_msg_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_msg_all.setToolTip("Отправить мгновенное сообщение на экраны всех активных ПК филиала")
+        self.btn_msg_all.clicked.connect(self._on_send_message_all)
+        sb.addWidget(self.btn_msg_all)
+
+        sb.addSpacing(4)
+        self.btn_force_upload = QPushButton("  Закончить пересчёт")
+        self.btn_force_upload.setObjectName("NavPrimary")
+        self.btn_force_upload.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_force_upload.setToolTip("Отправить всем ПК команду финализации и выгрузки в бот")
+        self.btn_force_upload.clicked.connect(self._on_force_upload_all)
+        sb.addWidget(self.btn_force_upload)
+
+        sb.addStretch(1)
+
+        # Bottom Close Branch button
+        div2 = QFrame()
+        div2.setObjectName("SidebarDivider")
+        sb.addWidget(div2)
+        sb.addSpacing(4)
+
+        self.btn_close_all = QPushButton("  Закрыть филиал")
+        self.btn_close_all.setObjectName("NavDanger")
+        self.btn_close_all.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_all.setToolTip("Закрыть и очистить все сеансы филиала (требуется PIN)")
+        self.btn_close_all.clicked.connect(self._on_close_all_branch)
+        sb.addWidget(self.btn_close_all)
+
+        # Footer Sync + Theme + About (i button only, no Author label)
+        div3 = QFrame()
+        div3.setObjectName("SidebarDivider")
+        sb.addSpacing(4)
+        sb.addWidget(div3)
+
+        foot = QHBoxLayout()
+        foot.setContentsMargins(2, 2, 0, 0)
+        foot.setSpacing(4)
+        self.lbl_last_sync = QLabel("Ожидание...")
+        self.lbl_last_sync.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
+
+        self.btn_theme = QPushButton()
+        self.btn_theme.setObjectName("IconBtn")
+        self.btn_theme.setFixedSize(26, 26)
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme.setToolTip("Тёмная / светлая тема")
+        self.btn_theme.clicked.connect(self._toggle_dark_mode)
+
+        self.btn_about = QPushButton()
+        self.btn_about.setObjectName("IconBtn")
+        self.btn_about.setFixedSize(26, 26)
+        self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_about.setToolTip("О программе")
+        self.btn_about.clicked.connect(self._show_about_dialog)
+
+        foot.addWidget(self.lbl_last_sync, 1)
+        foot.addWidget(self.btn_theme)
+        foot.addWidget(self.btn_about)
+        sb.addLayout(foot)
+
+        shell.addWidget(self.sidebar)
+
+        # ---- RIGHT WORKSPACE (Minimal adaptivity: fixed min width inside QScrollArea) ----
+        ws_scroll = QScrollArea()
+        ws_scroll.setWidgetResizable(True)
+        ws_scroll.setFrameShape(QFrame.Shape.NoFrame)
+
+        ws = QWidget()
+        ws.setMinimumWidth(940)
+        ws_lay = QVBoxLayout(ws)
+        ws_lay.setContentsMargins(0, 0, 0, 0)
+        ws_lay.setSpacing(0)
+
+        # Classic Win32 Workspace Toolbar
+        wbar = QFrame()
+        wbar.setObjectName("WorkspaceBar")
+        wbar.setFixedHeight(42)
+        wb_lay = QHBoxLayout(wbar)
+        wb_lay.setContentsMargins(14, 4, 14, 4)
+        wb_lay.setSpacing(8)
+
+        self.lbl_view_title = QLabel("Живой контроль")
+        self.lbl_view_title.setStyleSheet("font-size: 11pt; font-weight: 700;")
+
+        self.inp_live_search = QLineEdit()
+        self.inp_live_search.setPlaceholderText("Поиск ПК, отдела, локации...")
+        self.inp_live_search.setFixedWidth(220)
+        self.inp_live_search.setFixedHeight(26)
+        self.inp_live_search.setClearButtonEnabled(True)
+        self.inp_live_search.textChanged.connect(self._filter_live_table)
+
+        self.btn_refresh_now = QPushButton("  Обновить")
+        self.btn_refresh_now.setFixedHeight(26)
+        self.btn_refresh_now.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_refresh_now.clicked.connect(self._on_manual_refresh)
+
+        wb_lay.addWidget(self.lbl_view_title)
+        wb_lay.addStretch(1)
+        wb_lay.addWidget(self.inp_live_search)
+        wb_lay.addWidget(self.btn_refresh_now)
+        ws_lay.addWidget(wbar)
+
+        # Force Upload Linear Progress Strip (hidden until triggered)
+        self.progress_strip = QFrame()
+        self.progress_strip.setObjectName("ProgressStrip")
+        self.progress_strip.setVisible(False)
+        p_lay = QHBoxLayout(self.progress_strip)
+        p_lay.setContentsMargins(14, 6, 14, 6)
+        p_lay.setSpacing(10)
+
+        self.lbl_progress_msg = QLabel("Отправка команды всем терминалам...")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700;")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setMinimumWidth(260)
+        btn_hide_prog = QPushButton("✕")
+        btn_hide_prog.setFixedSize(24, 24)
+        btn_hide_prog.clicked.connect(lambda: self.progress_strip.setVisible(False))
+
+        p_lay.addWidget(self.lbl_progress_msg, 1)
+        p_lay.addWidget(self.progress_bar, 1)
+        p_lay.addWidget(btn_hide_prog)
+        ws_lay.addWidget(self.progress_strip)
+
+        # View Stack (3 active tabs: Live, 1C Lookup, Shelf Map)
+        self.view_stack = QStackedWidget()
+        self.view_stack.addWidget(self._build_live_tab())
+        self.view_stack.addWidget(self._build_lookup_tab())
+        self.view_stack.addWidget(self._build_shelf_map_tab())
+        ws_lay.addWidget(self.view_stack, 1)
+
+        ws_scroll.setWidget(ws)
+        shell.addWidget(ws_scroll, 1)
+        return page
+
+    def _toggle_sidebar(self) -> None:
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        c = self._sidebar_collapsed
+        self.sidebar.setFixedWidth(56 if c else 236)
+        self.sb_brand_box.setVisible(not c)
+        self.lbl_sec_mon.setVisible(not c)
+        self.lbl_sec_tools.setVisible(not c)
+        self.lbl_last_sync.setVisible(not c)
+
+        if c:
+            self.btn_branch_pill.setText("")
+            for btn, _label, _ic in self._nav_buttons:
+                btn.setText("")
+            self.btn_download_excel.setText("")
+            self.btn_msg_all.setText("")
+            self.btn_force_upload.setText("")
+            self.btn_close_all.setText("")
+        else:
+            self.btn_branch_pill.setText(f"  {self._current_branch or 'Выбрать филиал'}")
+            for btn, label, _ic in self._nav_buttons:
+                btn.setText(f"  {label}")
+            self.btn_download_excel.setText("  Скачать Excel")
+            self.btn_msg_all.setText("  Написать всем ПК")
+            self.btn_force_upload.setText("  Закончить пересчёт")
+            self.btn_close_all.setText("  Закрыть филиал")
+        self._refresh_sidebar_icons()
+
+    def _select_nav_tab(self, idx: int) -> None:
+        self._active_tab_idx = idx
+        self.view_stack.setCurrentIndex(idx)
+        titles = [
+            "Живой контроль",
+            "Живая сверка с 1С Остатками",
+            "Карта стеллажей",
+        ]
+        self.lbl_view_title.setText(titles[idx] if 0 <= idx < len(titles) else "")
+        self.inp_live_search.setVisible(idx == 0)
+        for i, (btn, _lbl, _ic) in enumerate(self._nav_buttons):
+            btn.setProperty("active", i == idx)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self._refresh_sidebar_icons()
+        self._on_tab_changed(idx)
+
+    def _refresh_sidebar_icons(self) -> None:
+        dark = getattr(self, "_dark_mode", False)
+        muted = "#A0A0A0" if dark else "#444444"
+        active_col = "#93C5FD" if dark else "#005A9E"
+        danger_col = "#F87171" if dark else "#B91C1C"
+        green_col = "#34D399" if dark else "#107C41"
+
+        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 15))
+        self.btn_branch_pill.setIcon(make_icon("store", green_col, 15))
+        for i, (btn, _lbl, ic) in enumerate(self._nav_buttons):
+            btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 15))
+        self.btn_download_excel.setIcon(make_icon("excel", green_col, 15))
+        self.btn_msg_all.setIcon(make_icon("megaphone", muted, 15))
+        self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 15))
+        self.btn_close_all.setIcon(make_icon("trash", danger_col, 15))
+        self.btn_refresh_now.setIcon(make_icon("refresh", muted, 14))
+        theme_ic = make_icon("sun" if dark else "moon", muted, 15)
+        info_ic = make_icon("info", muted, 15)
+        self.btn_theme.setIcon(theme_ic)
+        self.btn_about.setIcon(info_ic)
+        self.btn_start_theme.setIcon(theme_ic)
+        self.btn_start_about.setIcon(info_ic)
+
+    def _toggle_dark_mode(self) -> None:
+        self._dark_mode = not self._dark_mode
+        prefs = control_engine.load_prefs()
+        prefs["dark_mode"] = self._dark_mode
+        control_engine.save_prefs(prefs)
+        self._apply_theme(self._dark_mode)
+
+    def _apply_theme(self, dark: bool) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            apply_fusion_palette(app, dark)
+            app.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
+        self._refresh_sidebar_icons()
+
+    def _show_about_dialog(self) -> None:
+        AboutDialog(self).exec()
+
+    def activate_from_second_instance(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.showMaximized()
+        self.raise_()
+        self.activateWindow()

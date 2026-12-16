@@ -1,0 +1,489 @@
+"""Вкладка «Живой контроль»: KPI, таблица терминалов, ручное обновление, выгрузка и закрытие филиала."""
+
+import time
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+import control_engine
+from control_ui.constants import fmt_ago, fmt_qty
+from control_ui.dialogs import PinDialog, SessionItemsDialog
+
+
+class LiveMonitorMixin:
+    def _filter_live_table(self, text: str) -> None:
+        q = text.strip().lower()
+        for r in range(self.tbl_sessions.rowCount()):
+            if not q:
+                self.tbl_sessions.setRowHidden(r, False)
+                continue
+            row_match = False
+            for c in (0, 1, 2, 8):
+                it = self.tbl_sessions.item(r, c)
+                if it and q in it.text().lower():
+                    row_match = True
+                    break
+            self.tbl_sessions.setRowHidden(r, not row_match)
+
+    def _make_kpi_card(self, label: str) -> tuple[QFrame, QLabel]:
+        card = QFrame()
+        card.setObjectName("KpiCard")
+        l = QVBoxLayout(card)
+        l.setContentsMargins(12, 8, 12, 8)
+        l.setSpacing(2)
+        lbl_t = QLabel(label)
+        lbl_t.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
+        lbl_v = QLabel("0")
+        lbl_v.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        l.addWidget(lbl_t)
+        l.addWidget(lbl_v)
+        return card, lbl_v
+
+    def _build_live_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(10)
+
+        # Compact Classic Win32 KPI Row
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(8)
+        c1, self.val_online = self._make_kpi_card("Онлайн ПК")
+        c2, self.val_qty = self._make_kpi_card("Всего подсчитано (шт.)")
+        c_lsp, self.val_lsp = self._make_kpi_card("Сумма ЛСП")
+        c3, self.val_rows = self._make_kpi_card("Всего строк")
+        c4, self.val_uploaded = self._make_kpi_card("Загружено в бот")
+        for c in (c1, c2, c_lsp, c3, c4):
+            kpi_row.addWidget(c, 1)
+        lay.addLayout(kpi_row)
+
+        # Classic Enterprise Table Container (Double-click row to inspect; compact X at right edge)
+        tbl_card = QFrame()
+        tbl_card.setObjectName("TableCard")
+        tc_lay = QVBoxLayout(tbl_card)
+        tc_lay.setContentsMargins(1, 1, 1, 1)
+        tc_lay.setSpacing(0)
+
+        self.tbl_sessions = QTableWidget(0, 10)
+        self.tbl_sessions.setHorizontalHeaderLabels([
+            "ОПЕРАТОР / ПК", "ОТДЕЛ", "ЛОКАЦИЯ", "ШТ.", "СУММА ЛСП", "СТРОК", "НЕИЗВ.", "СКОРОСТЬ", "СТАТУС", ""
+        ])
+        self.tbl_sessions.setAlternatingRowColors(True)
+        self.tbl_sessions.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_sessions.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_sessions.verticalHeader().setVisible(False)
+        self.tbl_sessions.cellDoubleClicked.connect(self._on_session_row_double_clicked)
+        hdr = self.tbl_sessions.horizontalHeader()
+        hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col_i in range(1, 9):
+            hdr.setSectionResizeMode(col_i, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)
+        hdr.setMinimumSectionSize(36)
+        self.tbl_sessions.setColumnWidth(9, 36)
+        tc_lay.addWidget(self.tbl_sessions, 1)
+        lay.addWidget(tbl_card, 1)
+        return w
+
+    def _on_manual_refresh(self) -> None:
+        """Мгновенное обновление всех актуальных данных по нажатию «Обновить»."""
+        if not self._current_branch:
+            return
+        # Перезапускаем 10-сек таймер с нуля, чтобы не было лишнего дубля
+        if self._poll_timer.isActive():
+            self._poll_timer.start()
+        self._manual_refresh_pending = True
+        self.btn_refresh_now.setEnabled(False)
+        self.btn_refresh_now.setText("  Обновление...")
+        self.lbl_status_main.setText("Обновление данных с сервера...")
+
+        self._refresh_branch_status(from_manual=True)
+        cur_idx = self.view_stack.currentIndex()
+        if cur_idx == 1 and self._pending_lookup_query:
+            self._refresh_active_lookup()
+        elif cur_idx == 2:
+            self._refresh_shelf_map()
+
+    def _finish_manual_refresh_ui(self, err_msg: str = "") -> None:
+        if self._manual_refresh_pending:
+            self._manual_refresh_pending = False
+            self.btn_refresh_now.setEnabled(True)
+            self.btn_refresh_now.setText("  Обновить")
+        if err_msg:
+            self.lbl_status_main.setText(f"Ошибка обновления: {err_msg}")
+        else:
+            self.lbl_status_main.setText(f"Обновлено: {time.strftime('%H:%M:%S')}")
+
+    def _refresh_branch_status(self, from_manual: bool = False) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
+
+        def _ok(data: dict) -> None:
+            if self._current_branch != br:
+                self._finish_manual_refresh_ui()
+                return
+            self._render_branch_status(data, skip_shelf_map=from_manual)
+            self._finish_manual_refresh_ui()
+
+        def _err(e: str) -> None:
+            self.lbl_last_sync.setText(f"Ошибка связи")
+            self._finish_manual_refresh_ui(err_msg=e)
+
+        self._start_worker(control_engine.fetch_branch_status, _ok, _err, br)
+
+    def _render_branch_status(self, data: dict, skip_shelf_map: bool = False) -> None:
+        # Авто-выход, если филиал был закрыт из Telegram-бота
+        if data.get("pin_set") is False and not (data.get("sessions") or []):
+            br_closed = self._current_branch
+            self._go_branch_select()
+            QMessageBox.information(
+                self,
+                "Филиал закрыт",
+                f"Инвентаризация по филиалу «{br_closed}» была закрыта администратором.",
+            )
+            return
+
+        summary = data.get("summary") or {}
+        sessions = data.get("sessions") or []
+
+        up_cnt = int(summary.get("uploaded_count", 0) or 0)
+        tot_sess = int(summary.get("total_sessions", 0) or 0)
+        online_cnt = int(summary.get("online_count", 0) or 0)
+        self.val_online.setText(str(online_cnt))
+        self.val_qty.setText(fmt_qty(summary.get("total_qty", 0)))
+        self.val_lsp.setText(fmt_qty(round(float(summary.get("total_lsp", 0) or 0))))
+        self.val_rows.setText(fmt_qty(summary.get("total_rows", 0)))
+        self.val_uploaded.setText(f"{up_cnt} / {tot_sess}")
+        all_done = (tot_sess > 0 and up_cnt >= tot_sess)
+        self.btn_download_excel.setEnabled(all_done)
+        self.btn_download_excel.setToolTip(
+            "Скачать сводный Excel-файл филиала"
+            if all_done
+            else f"Доступно после завершения всех сеансов ({up_cnt} / {tot_sess} загружено)"
+        )
+        ts_now = time.strftime("%H:%M:%S")
+        self.lbl_last_sync.setText(f"Эфир • {ts_now}")
+        self.lbl_status_branch.setText(f"Филиал: {self._current_branch}  |  Онлайн: {online_cnt} / {tot_sess}")
+
+        self.tbl_sessions.setRowCount(len(sessions))
+        state_labels = {
+            "scanning": ("🟢 Сканирует", "#15803D"),
+            "idle": ("🟡 Пауза", "#B45309"),
+            "finished": ("✅ Закончено", "#15803D"),
+            "updated": ("🔄 Обновлено", "#005A9E"),
+            "uploaded": ("✅ Закончено", "#15803D"),
+            "offline": ("🔴 Офлайн", "#6B7280"),
+        }
+
+        self._last_sessions = sessions
+        idle_bg = QBrush(QColor("#3D2C0A" if self._dark_mode else "#FFFBEB"))
+
+        for r, s in enumerate(sessions):
+            sid = s["session_id"]
+            emp_name = str(s.get("employee") or "—")
+            shelf_name = str(s.get("shelf") or s.get("loc_prefix") or "—")
+            st_key = s.get("state", "offline")
+            st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#6B7280"))
+
+            speed = float(s.get("speed_per_min") or 0.0)
+            scan_ago = int(s.get("last_scan_sec") or 9999)
+            is_idle_warn = (st_key in ("idle", "scanning") and 300 <= scan_ago < 9000)
+            act_txt = f"{speed:.1f} шт/мин • {fmt_ago(scan_ago)}"
+            if is_idle_warn:
+                act_txt += " ⚠"
+
+            vals = [
+                emp_name,
+                str(s.get("target_dept") or "—"),
+                shelf_name,
+                fmt_qty(s.get("total_qty", 0)),
+                fmt_qty(round(float(s.get("total_lsp", 0) or 0))),
+                str(s.get("total_rows", 0)),
+                str(s.get("unknown_rows", 0)),
+                act_txt,
+                st_text,
+            ]
+            for c, v in enumerate(vals):
+                item = QTableWidgetItem(v)
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+                    if c == 0
+                    else Qt.AlignmentFlag.AlignCenter
+                )
+                if c == 7 and is_idle_warn:
+                    item.setForeground(QColor("#B45309"))
+                if c == 8:
+                    item.setForeground(QColor(st_col))
+                    f = item.font()
+                    f.setBold(True)
+                    item.setFont(f)
+                if is_idle_warn:
+                    item.setBackground(idle_bg)
+                self.tbl_sessions.setItem(r, c, item)
+
+            # Edge-aligned compact X delete button (double-click row opens SessionItemsDialog)
+            del_w = QWidget()
+            del_w.setStyleSheet("background: transparent;")
+            d_lay = QHBoxLayout(del_w)
+            d_lay.setContentsMargins(2, 2, 2, 2)
+            d_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            btn_del = QPushButton("✕")
+            btn_del.setObjectName("TableDeleteXBtn")
+            btn_del.setToolTip(f"Удалить сеанс «{emp_name}» (PIN)")
+            btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_del.clicked.connect(lambda _=False, s_id=sid, emp=emp_name: self._on_delete_session(s_id, emp))
+
+            d_lay.addWidget(btn_del)
+            self.tbl_sessions.setCellWidget(r, 9, del_w)
+            self.tbl_sessions.setRowHeight(r, 32)
+
+        self._filter_live_table(self.inp_live_search.text())
+        if not skip_shelf_map and self.view_stack.currentIndex() == 2:
+            self._refresh_shelf_map()
+
+    def _on_tab_changed(self, idx: int) -> None:
+        if idx == 2 and self._current_branch:
+            self._refresh_shelf_map()
+
+    def _on_session_row_double_clicked(self, row: int, col: int) -> None:
+        if col == 9:
+            return
+        if 0 <= row < len(self._last_sessions):
+            s = self._last_sessions[row]
+            self._on_view_session(
+                s["session_id"],
+                str(s.get("employee") or "—"),
+                str(s.get("shelf") or s.get("loc_prefix") or "—"),
+            )
+
+    def _on_view_session(self, session_id: str, employee: str, shelf: str) -> None:
+        dlg = SessionItemsDialog(self, session_id, employee, shelf)
+        dlg.exec()
+
+    def _on_send_message_all(self) -> None:
+        if not self._current_branch:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "Сообщение на все ПК филиала",
+            f"Введите сообщение для всех активных ПК филиала «{self._current_branch}»:",
+        )
+        if not ok or not text.strip():
+            return
+
+        def _ok(res: dict) -> None:
+            cnt = int(res.get("sent_count") or 0)
+            QMessageBox.information(
+                self,
+                "Сообщение отправлено",
+                f"✅ Сообщение отправлено на все ПК филиала (получателей: {cnt}).",
+            )
+
+        self._start_worker(
+            control_engine.send_admin_message,
+            _ok,
+            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            text.strip(),
+            self._current_branch,
+        )
+
+    def _on_delete_session(self, session_id: str, employee: str) -> None:
+        ans = QMessageBox.question(
+            self,
+            "Удалить сеанс",
+            f"Удалить сеанс сотрудника «{employee}» из бота и очистить на его ПК?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        dlg = PinDialog(
+            self,
+            branch=self._current_branch,
+            mode="verify",
+            action_text=f"Введите PIN-код филиала «{self._current_branch}» (1–4 цифры), чтобы удалить сеанс сотрудника «{employee}»:",
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        pin = dlg.pin_code()
+        self._start_worker(
+            control_engine.send_session_action,
+            lambda _r: self._refresh_branch_status(),
+            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
+            "delete",
+            session_id,
+            self._current_branch,
+            pin,
+        )
+
+    # =========================================================================
+    # Force Upload All Active Sessions (Linear Progress Bar -> "Готово!")
+    # =========================================================================
+    def _on_force_upload_all(self) -> None:
+        if not self._current_branch:
+            return
+        self.progress_strip.setVisible(True)
+        self.progress_bar.setValue(10)
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #B91C1C;")
+        self.lbl_progress_msg.setText("Отправка команды массовой выгрузки на все ПК филиала...")
+        self.btn_force_upload.setEnabled(False)
+
+        def _ok(res: dict) -> None:
+            pending = int(res.get("pending_online") or 0)
+            if pending == 0:
+                self._finish_upload_progress("✅ Готово! Все сеансы филиала загружены в бот.")
+            else:
+                self._upload_poll_active = True
+                self._upload_poll_started = time.time()
+                self.progress_bar.setValue(25)
+                self.lbl_progress_msg.setText(f"Ожидание выгрузки активных ПК ({pending} шт.)...")
+                self._upload_timer.start()
+
+        def _err(e: str) -> None:
+            self.btn_force_upload.setEnabled(True)
+            self.lbl_progress_msg.setText(f"Ошибка выгрузки: {e}")
+
+        self._start_worker(
+            control_engine.send_session_action,
+            _ok,
+            _err,
+            "force_upload_all",
+            "",
+            self._current_branch,
+        )
+
+    def _poll_force_upload_progress(self) -> None:
+        if not self._upload_poll_active or not self._current_branch:
+            self._upload_timer.stop()
+            return
+
+        def _ok(data: dict) -> None:
+            self._render_branch_status(data)
+            summary = data.get("summary") or {}
+            tot = max(1, int(summary.get("total_sessions") or 1))
+            up = int(summary.get("uploaded_count") or 0)
+            pct = min(99, max(25, int((up / tot) * 100)))
+            self.progress_bar.setValue(pct)
+            self.lbl_progress_msg.setText(f"Загружено в бот: {up} из {tot} сеансов...")
+
+            elapsed = time.time() - self._upload_poll_started
+            if up >= tot or elapsed >= 18.0:
+                self._finish_upload_progress(f"✅ Готово! Загружено в бот: {up} из {tot} сеансов.")
+
+        self._start_worker(control_engine.fetch_branch_status, _ok, lambda _e: None, self._current_branch)
+
+    def _finish_upload_progress(self, msg: str) -> None:
+        self._upload_poll_active = False
+        self._upload_timer.stop()
+        self.progress_bar.setValue(100)
+        self.lbl_progress_msg.setStyleSheet("font-weight: 800; color: #15803D;")
+        self.lbl_progress_msg.setText(msg)
+        self.btn_force_upload.setEnabled(True)
+        self._refresh_branch_status()
+
+    # =========================================================================
+    # Close & Wipe ALL Sessions of Branch (Bot + All Child PCs)
+    # =========================================================================
+    def _on_close_all_branch(self) -> None:
+        if not self._current_branch:
+            return
+        ans = QMessageBox.warning(
+            self,
+            "Закрыть филиал",
+            f"Вы уверены, что хотите ПОЛНОСТЬЮ закрыть и очистить все сеансы филиала {self._current_branch}?\n\n"
+            "• Все сеансы этого филиала будут удалены из Telegram-бота\n"
+            "• На всех ПК филиала активные сеансы автоматически закроются и очистятся",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        dlg = PinDialog(
+            self,
+            branch=self._current_branch,
+            mode="verify",
+            action_text=(
+                f"Введите PIN-код филиала «{self._current_branch}» (1–4 цифры), чтобы закрыть все сеансы "
+                "и заблокировать запуск новых пересчётов до следующей инвентаризации:"
+            ),
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        pin = dlg.pin_code()
+        br_name = self._current_branch
+
+        def _ok(res: dict) -> None:
+            cnt = int(res.get("cleared_count") or 0)
+            QMessageBox.information(
+                self,
+                "Готово",
+                f"Все сеансы филиала {br_name} закрыты и очищены ({cnt} шт.).\n"
+                "Доступ филиала для терминалов InverScan снова закрыт.",
+            )
+            self._go_branch_select()
+
+        self._start_worker(
+            control_engine.send_session_action,
+            _ok,
+            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
+            "close_all_branch",
+            "",
+            br_name,
+            pin,
+        )
+
+    def _on_download_branch_excel(self) -> None:
+        if not self._current_branch:
+            return
+        br = self._current_branch
+        self.btn_download_excel.setEnabled(False)
+        self.btn_download_excel.setText("" if self._sidebar_collapsed else "  Формирование...")
+
+        def _ok(res) -> None:
+            self.btn_download_excel.setEnabled(True)
+            self.btn_download_excel.setText("" if self._sidebar_collapsed else "  Скачать Excel")
+            xlsx_bytes, fname, stats = res
+            save_path, _ = QFileDialog.getSaveFileName(
+                self, f"Сохранить сводный файл ({br})", fname, "Excel (*.xlsx)"
+            )
+            if not save_path:
+                return
+            try:
+                Path(save_path).write_bytes(xlsx_bytes)
+                tot = fmt_qty(stats.get("total_qty", 0))
+                sess_cnt = stats.get("sessions_count", stats.get("sessions", "—"))
+                unk = stats.get("unknown_rows", 0)
+                QMessageBox.information(
+                    self,
+                    "Файл сохранён",
+                    f"✅ Сводный файл филиала {br} сохранён:\n{save_path}\n\n"
+                    f"• Сеансов: {sess_cnt}\n• Всего подсчитано: {tot} шт.\n• Неизвестных строк: {unk}",
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "Ошибка сохранения", str(exc))
+
+        def _err(e: str) -> None:
+            self.btn_download_excel.setEnabled(True)
+            self.btn_download_excel.setText("" if self._sidebar_collapsed else "  Скачать Excel")
+            QMessageBox.warning(self, "Не удалось скачать файл", str(e))
+
+        self._start_worker(control_engine.download_branch_excel, _ok, _err, br)
