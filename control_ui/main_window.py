@@ -2,10 +2,11 @@
 
 from typing import Callable, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -81,6 +82,11 @@ class InverScanControlWindow(
         self._upload_timer = QTimer(self)
         self._upload_timer.setInterval(1_500)
         self._upload_timer.timeout.connect(self._poll_force_upload_progress)
+
+        # Auto-hide 100% completion strip after 2.5s so it never looks "frozen"
+        self._progress_hide_timer = QTimer(self)
+        self._progress_hide_timer.setSingleShot(True)
+        self._progress_hide_timer.timeout.connect(lambda: self.progress_strip.setVisible(False))
 
         # 10-second live ostatka lookup sync
         self._lookup_refresh_in_progress: bool = False
@@ -191,15 +197,18 @@ class InverScanControlWindow(
         self.sidebar = QFrame()
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(236)
-        sb = QVBoxLayout(self.sidebar)
+        self._sb_lay = QVBoxLayout(self.sidebar)
+        sb = self._sb_lay
         sb.setContentsMargins(8, 8, 8, 8)
         sb.setSpacing(5)
 
-        # Brand Header + Collapse
-        hdr_row = QHBoxLayout()
+        # Brand Header + Collapse (switches cleanly between horizontal and vertical when collapsed)
+        self._sb_hdr_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        hdr_row = self._sb_hdr_row
         hdr_row.setContentsMargins(2, 0, 0, 4)
         hdr_row.setSpacing(7)
-        sb_badge = QLabel("IC")
+        self.sb_badge = QLabel("IC")
+        sb_badge = self.sb_badge
         sb_badge.setObjectName("BrandBadge")
         sb_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sb_badge.setFixedSize(28, 28)
@@ -310,7 +319,8 @@ class InverScanControlWindow(
         sb.addSpacing(4)
         sb.addWidget(div3)
 
-        foot = QHBoxLayout()
+        self._sb_foot_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        foot = self._sb_foot_row
         foot.setContentsMargins(2, 2, 0, 0)
         foot.setSpacing(4)
         self.lbl_last_sync = QLabel("Ожидание...")
@@ -392,8 +402,11 @@ class InverScanControlWindow(
         self.progress_bar.setValue(0)
         self.progress_bar.setMinimumWidth(260)
         btn_hide_prog = QPushButton("✕")
-        btn_hide_prog.setFixedSize(24, 24)
-        btn_hide_prog.clicked.connect(lambda: self.progress_strip.setVisible(False))
+        btn_hide_prog.setObjectName("IconBtn")
+        btn_hide_prog.setFixedSize(26, 26)
+        btn_hide_prog.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_hide_prog.setToolTip("Скрыть панель прогресса")
+        btn_hide_prog.clicked.connect(lambda: (self._progress_hide_timer.stop(), self.progress_strip.setVisible(False)))
 
         p_lay.addWidget(self.lbl_progress_msg, 1)
         p_lay.addWidget(self.progress_bar, 1)
@@ -411,14 +424,57 @@ class InverScanControlWindow(
         shell.addWidget(ws_scroll, 1)
         return page
 
+    def eventFilter(self, obj, event) -> bool:
+        if obj is getattr(self, "tbl_sessions", None) and event.type() == QEvent.Type.Resize:
+            self._adjust_sessions_columns()
+        return super().eventFilter(obj, event)
+
     def _toggle_sidebar(self) -> None:
         self._sidebar_collapsed = not self._sidebar_collapsed
         c = self._sidebar_collapsed
-        self.sidebar.setFixedWidth(56 if c else 236)
+        self.sidebar.setFixedWidth(58 if c else 236)
+        self._sb_lay.setContentsMargins(7, 8, 7, 8) if c else self._sb_lay.setContentsMargins(8, 8, 8, 8)
         self.sb_brand_box.setVisible(not c)
         self.lbl_sec_mon.setVisible(not c)
         self.lbl_sec_tools.setVisible(not c)
         self.lbl_last_sync.setVisible(not c)
+
+        # Stack header & footer vertically and centered when collapsed — zero edge collision
+        if c:
+            self._sb_hdr_row.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._sb_hdr_row.setContentsMargins(0, 0, 0, 4)
+            self._sb_hdr_row.setSpacing(6)
+            self._sb_hdr_row.setAlignment(self.sb_badge, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_hdr_row.setAlignment(self.btn_collapse, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_foot_row.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._sb_foot_row.setContentsMargins(0, 4, 0, 0)
+            self._sb_foot_row.setSpacing(4)
+            self._sb_foot_row.setAlignment(self.btn_theme, Qt.AlignmentFlag.AlignHCenter)
+            self._sb_foot_row.setAlignment(self.btn_about, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self._sb_hdr_row.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._sb_hdr_row.setContentsMargins(2, 0, 0, 4)
+            self._sb_hdr_row.setSpacing(7)
+            self._sb_hdr_row.setAlignment(self.sb_badge, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_hdr_row.setAlignment(self.btn_collapse, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_foot_row.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._sb_foot_row.setContentsMargins(2, 2, 0, 0)
+            self._sb_foot_row.setSpacing(4)
+            self._sb_foot_row.setAlignment(self.btn_theme, Qt.AlignmentFlag.AlignVCenter)
+            self._sb_foot_row.setAlignment(self.btn_about, Qt.AlignmentFlag.AlignVCenter)
+
+        all_sb_btns = [
+            self.btn_branch_pill,
+            *[b for b, _l, _ic in self._nav_buttons],
+            self.btn_download_excel,
+            self.btn_msg_all,
+            self.btn_force_upload,
+            self.btn_close_all,
+        ]
+        for b in all_sb_btns:
+            b.setProperty("collapsed", "true" if c else "false")
+            b.style().unpolish(b)
+            b.style().polish(b)
 
         if c:
             self.btn_branch_pill.setText("")
@@ -437,6 +493,7 @@ class InverScanControlWindow(
             self.btn_force_upload.setText("  Закончить пересчёт")
             self.btn_close_all.setText("  Закрыть филиал")
         self._refresh_sidebar_icons()
+        QTimer.singleShot(0, self._adjust_sessions_columns)
 
     def _select_nav_tab(self, idx: int) -> None:
         self._active_tab_idx = idx

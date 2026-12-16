@@ -92,15 +92,47 @@ class LiveMonitorMixin:
         self.tbl_sessions.cellDoubleClicked.connect(self._on_session_row_double_clicked)
         hdr = self.tbl_sessions.horizontalHeader()
         hdr.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col_i in range(1, 9):
-            hdr.setSectionResizeMode(col_i, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setStretchLastSection(False)
+        for col_i in range(0, 9):
+            hdr.setSectionResizeMode(col_i, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)
-        hdr.setMinimumSectionSize(36)
-        self.tbl_sessions.setColumnWidth(9, 36)
+        hdr.setMinimumSectionSize(38)
+        self.tbl_sessions.setColumnWidth(9, 38)
+        self.tbl_sessions.installEventFilter(self)
         tc_lay.addWidget(self.tbl_sessions, 1)
         lay.addWidget(tbl_card, 1)
+        self._adjust_sessions_columns()
         return w
+
+    def _adjust_sessions_columns(self) -> None:
+        """Симметричное пропорциональное распределение всех столбцов таблицы без пустот и наложений."""
+        if not hasattr(self, "tbl_sessions"):
+            return
+        vp_w = self.tbl_sessions.viewport().width()
+        del_w = 38
+        avail = max(860, vp_w - del_w - 2)
+        # Пропорции (сумма = 1.00) + минимальные ширины, чтобы ничего не обрезалось
+        specs = [
+            (0.17, 140),  # 0: ОПЕРАТОР / ПК (без гигантской пустоты)
+            (0.13, 105),  # 1: ОТДЕЛ
+            (0.08, 74),   # 2: ЛОКАЦИЯ
+            (0.08, 72),   # 3: ШТ.
+            (0.12, 108),  # 4: СУММА ЛСП
+            (0.07, 62),   # 5: СТРОК
+            (0.07, 62),   # 6: НЕИЗВ.
+            (0.17, 165),  # 7: СКОРОСТЬ
+            (0.11, 110),  # 8: СТАТУС
+        ]
+        widths = [max(min_w, int(avail * frac)) for frac, min_w in specs]
+        total_w = sum(widths)
+        # Точная подгонка под ширину viewport, чтобы не было лишнего скролла или пустой полосы справа
+        diff = avail - total_w
+        if diff > 0:
+            widths[0] += diff // 2
+            widths[7] += diff - (diff // 2)
+        for col_i, w_px in enumerate(widths):
+            self.tbl_sessions.setColumnWidth(col_i, w_px)
+        self.tbl_sessions.setColumnWidth(9, del_w)
 
     def _on_manual_refresh(self) -> None:
         """Мгновенное обновление всех актуальных данных по нажатию «Обновить»."""
@@ -257,6 +289,7 @@ class LiveMonitorMixin:
             self.tbl_sessions.setRowHeight(r, 32)
 
         self._filter_live_table(self.inp_live_search.text())
+        self._adjust_sessions_columns()
         if not skip_shelf_map and self.view_stack.currentIndex() == 2:
             self._refresh_shelf_map()
 
@@ -341,9 +374,11 @@ class LiveMonitorMixin:
     def _on_force_upload_all(self) -> None:
         if not self._current_branch:
             return
+        self._progress_hide_timer.stop()
+        self.progress_bar.setStyleSheet("")
         self.progress_strip.setVisible(True)
         self.progress_bar.setValue(10)
-        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #B91C1C;")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #005A9E;")
         self.lbl_progress_msg.setText("Отправка команды массовой выгрузки на все ПК филиала...")
         self.btn_force_upload.setEnabled(False)
 
@@ -395,10 +430,14 @@ class LiveMonitorMixin:
         self._upload_poll_active = False
         self._upload_timer.stop()
         self.progress_bar.setValue(100)
-        self.lbl_progress_msg.setStyleSheet("font-weight: 800; color: #15803D;")
+        self.progress_bar.setStyleSheet("QProgressBar::chunk { background: #107C41; }")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #15803D;")
         self.lbl_progress_msg.setText(msg)
+        self.lbl_status_main.setText(msg)
         self.btn_force_upload.setEnabled(True)
         self._refresh_branch_status()
+        # Автоматически скрываем полосу через 2.5 сек, чтобы 100% не создавало эффект «зависшей» загрузки
+        self._progress_hide_timer.start(2_500)
 
     # =========================================================================
     # Close & Wipe ALL Sessions of Branch (Bot + All Child PCs)

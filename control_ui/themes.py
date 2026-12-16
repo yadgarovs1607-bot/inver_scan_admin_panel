@@ -209,9 +209,20 @@ QPushButton#IconBtn {
     color: #444444;
     border: 1px solid transparent;
     border-radius: 2px;
-    padding: 3px;
+    padding: 0px;
     min-height: 0px;
+    font-weight: 700;
 }
+QPushButton#BranchSelectorBtn[collapsed="true"],
+QPushButton#NavPill[collapsed="true"],
+QPushButton#NavPrimary[collapsed="true"],
+QPushButton#NavDanger[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+    min-height: 32px;
+    max-height: 32px;
+}
+
 QPushButton#IconBtn:hover {
     background: #DCDCDC;
     border-color: #B8B8B8;
@@ -538,9 +549,20 @@ QPushButton#IconBtn {
     color: #A0A0A0;
     border: 1px solid transparent;
     border-radius: 2px;
-    padding: 3px;
+    padding: 0px;
     min-height: 0px;
+    font-weight: 700;
 }
+QPushButton#BranchSelectorBtn[collapsed="true"],
+QPushButton#NavPill[collapsed="true"],
+QPushButton#NavPrimary[collapsed="true"],
+QPushButton#NavDanger[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+    min-height: 32px;
+    max-height: 32px;
+}
+
 QPushButton#IconBtn:hover {
     background: #3E3E42;
     border-color: #555558;

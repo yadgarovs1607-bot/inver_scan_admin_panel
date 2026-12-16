@@ -31,14 +31,21 @@ class Lookup1CMixin:
         lay.setContentsMargins(14, 14, 14, 14)
         lay.setSpacing(12)
 
+        # Unified Symmetric 2-Row Toolbar Card (identical margins, heights & right-edge button widths)
+        tools_card = QFrame()
+        tools_card.setObjectName("Card")
+        tc_vlay = QVBoxLayout(tools_card)
+        tc_vlay.setContentsMargins(12, 10, 12, 10)
+        tc_vlay.setSpacing(10)
+
         # Row 1: Per-Branch Ostatka + Full 1C Sverka (Excel)
-        ost_card = QFrame()
-        ost_card.setObjectName("Card")
-        ost_row = QHBoxLayout(ost_card)
-        ost_row.setContentsMargins(12, 10, 12, 10)
+        ost_row = QHBoxLayout()
+        ost_row.setContentsMargins(0, 0, 0, 0)
         ost_row.setSpacing(10)
 
         self.btn_load_ost = QPushButton("📂 Загрузить ostatka.xlsx")
+        self.btn_load_ost.setFixedHeight(32)
+        self.btn_load_ost.setFixedWidth(188)
         self.btn_load_ost.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_ost.clicked.connect(self._on_load_ostatka)
 
@@ -47,6 +54,8 @@ class Lookup1CMixin:
 
         self.btn_run_sverka = QPushButton("📊 Сделать сверку (Excel)")
         self.btn_run_sverka.setObjectName("DangerPrimary")
+        self.btn_run_sverka.setFixedHeight(32)
+        self.btn_run_sverka.setFixedWidth(205)
         self.btn_run_sverka.setEnabled(False)
         self.btn_run_sverka.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_run_sverka.setToolTip("Сформировать и скачать полный файл Сверки с 1С по текущему филиалу")
@@ -55,24 +64,34 @@ class Lookup1CMixin:
         ost_row.addWidget(self.btn_load_ost)
         ost_row.addWidget(self.lbl_ost_status, 1)
         ost_row.addWidget(self.btn_run_sverka)
-        lay.addWidget(ost_card)
+        tc_vlay.addLayout(ost_row)
+
+        div_lk = QFrame()
+        div_lk.setObjectName("SidebarDivider")
+        tc_vlay.addWidget(div_lk)
 
         # Row 2: Single Barcode / Article Live Lookup (10-sec sync)
         lookup_row = QHBoxLayout()
+        lookup_row.setContentsMargins(0, 0, 0, 0)
         lookup_row.setSpacing(10)
 
         self.inp_lookup = QLineEdit()
+        self.inp_lookup.setFixedHeight(32)
         self.inp_lookup.setPlaceholderText("Проверка одного товара в эфире: введите или сканируйте Штрихкод / Артикул...")
         self.inp_lookup.returnPressed.connect(self._on_start_live_lookup)
 
         self.btn_check_item = QPushButton("🔍 Проверить в эфире")
         self.btn_check_item.setObjectName("DangerPrimary")
+        self.btn_check_item.setFixedHeight(32)
+        self.btn_check_item.setFixedWidth(205)
         self.btn_check_item.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_check_item.clicked.connect(self._on_start_live_lookup)
 
         lookup_row.addWidget(self.inp_lookup, 1)
         lookup_row.addWidget(self.btn_check_item)
-        lay.addLayout(lookup_row)
+        tc_vlay.addLayout(lookup_row)
+
+        lay.addWidget(tools_card)
 
         # Result Panel (instant live lookup + live auto-refresh)
         self.result_panel = QWidget()
