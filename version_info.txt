@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 5, 0),
-    prodvers=(1, 0, 5, 0),
+    filevers=(1, 1, 0, 0),
+    prodvers=(1, 1, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'Старший аудитор — Джураев Сардор'),
             StringStruct(u'FileDescription', u'InverScan Control — Панель управления филиалом'),
-            StringStruct(u'FileVersion', u'1.0.5'),
+            StringStruct(u'FileVersion', u'1.1.0'),
             StringStruct(u'InternalName', u'InverScanControl'),
             StringStruct(u'LegalCopyright', u'© 2026 Джураев Сардор. Интеллектуальная собственность.'),
             StringStruct(u'OriginalFilename', u'InverScanControl.exe'),
             StringStruct(u'ProductName', u'InverScan Control'),
-            StringStruct(u'ProductVersion', u'1.0.5')
+            StringStruct(u'ProductVersion', u'1.1.0')
           ]
         )
       ]

@@ -1,11 +1,15 @@
-"""Вкладка «Сверка 1С»: авто-выгрузка терминалов, встроенная таблица сверки (как в Excel),
-миниатюрные нижние вкладки листов и детализация штрихкода по локациям/сотрудникам (2× клик)."""
+"""Вкладка «Сверка 1С» (v1.1.0): авто-выгрузка терминалов, встроенная таблица сверки (как в Excel),
+общая сумма расхождения по ЛСП в шапке, 4-я вкладка «Разбор ЛСП» (чистые расхождения после
+автоматического взаимозачёта пересорта), миниатюрные нижние вкладки листов и детализация
+штрихкода по локациям/сотрудникам (2× клик)."""
 
 from __future__ import annotations
 
 import io
 import math
+import re
 import time
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -32,6 +36,306 @@ from PySide6.QtWidgets import (
 
 import control_engine
 from control_ui.constants import fmt_qty
+
+
+_PERESORT_STOP = {
+    "шт", "гр", "г", "кг", "мл", "л", "см", "мм", "уп", "пач", "бут", "бан",
+    "для", "дет", "детск", "детский", "детская", "детское", "с", "и", "в", "на", "по",
+}
+
+
+def _fmt_lsp_money(val: float, signed: bool = False) -> str:
+    """Форматирует денежную сумму ЛСП с пробелами между разрядами (например, -13 000 000)."""
+    try:
+        num = int(round(float(val or 0.0)))
+    except Exception:
+        num = 0
+    if num == 0:
+        return "0"
+    prefix = "+" if (signed and num > 0) else ("-" if num < 0 else "")
+    return f"{prefix}{abs(num):,}".replace(",", " ")
+
+
+def _name_tokens_local(name: str) -> List[str]:
+    clean = re.sub(r"[^A-Za-zА-Яа-яЁё0-9]+", " ", (name or "").lower()).strip()
+    out: List[str] = []
+    for tok in clean.split():
+        if len(tok) < 2 or tok.isdigit() or tok in _PERESORT_STOP:
+            continue
+        if re.fullmatch(r"\d+(?:г|гр|мл|л|кг|шт|см|мм|м)", tok):
+            continue
+        out.append(tok)
+    return out
+
+
+def _lookup_item_meta(
+    bc: str,
+    catalog_by_bc: Dict[str, dict],
+    ostatka_map: Dict[str, dict],
+    fallback_name: str = "",
+) -> Tuple[str, str, str, float]:
+    """Возвращает (product_name, article, department, unit_lsp) для штрихкода."""
+    cat = catalog_by_bc.get(bc) or {}
+    ost = ostatka_map.get(bc) or {}
+    pname = str(
+        fallback_name
+        or cat.get("product_name")
+        or cat.get("name")
+        or ost.get("product_name")
+        or ost.get("name")
+        or ""
+    ).strip()
+    art = str(cat.get("article") or ost.get("article") or "").strip()
+    dept = str(cat.get("department") or ost.get("department") or "").strip()
+    try:
+        lsp = float(cat.get("lsp") or ost.get("lsp") or 0.0)
+    except Exception:
+        lsp = 0.0
+    return pname, art, dept, lsp
+
+
+def compute_sverka_lsp_totals(
+    rows_all: List[tuple],
+    catalog_by_bc: Dict[str, dict],
+    ostatka_map: Dict[str, dict],
+) -> Tuple[float, float, float]:
+    """Считает общие суммы (baza_lsp, fact_lsp, net_diff_lsp = fact_lsp - baza_lsp)."""
+    baza_lsp = 0.0
+    fact_lsp = 0.0
+    for bc, b_qty, s_qty, _diff, _name in rows_all:
+        cat = catalog_by_bc.get(bc) or {}
+        ost = ostatka_map.get(bc) or {}
+        try:
+            unit_lsp = float(cat.get("lsp") or ost.get("lsp") or 0.0)
+        except Exception:
+            unit_lsp = 0.0
+        if unit_lsp > 0.0:
+            baza_lsp += float(b_qty) * unit_lsp
+            fact_lsp += float(s_qty) * unit_lsp
+    return round(baza_lsp, 2), round(fact_lsp, 2), round(fact_lsp - baza_lsp, 2)
+
+
+def compute_net_lsp_discrepancies(
+    rows_diff: List[tuple],
+    catalog_by_bc: Dict[str, dict],
+    ostatka_map: Dict[str, dict],
+) -> dict:
+    """Строгий алгоритм взаимозачёта Авто-Пересорта (инвертированный индекс O(N)).
+
+    Пары пересорта взаимно закрываются и НЕ попадают в итоговый список.
+    В результате остаются только чистые незакрытые расхождения (недостачи и излишки),
+    отсортированные по убыванию |Сумма ЛСП|.
+    """
+    shortages: List[dict] = []
+    surpluses: List[dict] = []
+
+    for bc, b_qty, s_qty, diff, name in rows_diff:
+        if abs(diff) < 1e-9:
+            continue
+        pname, art, dept, lsp = _lookup_item_meta(bc, catalog_by_bc, ostatka_map, name)
+        is_unknown = (not pname) or pname.lower().startswith("неизвестный товар")
+        rec = {
+            "barcode": bc,
+            "b_qty": float(b_qty),
+            "s_qty": float(s_qty),
+            "orig_diff": float(diff),
+            "name": pname or "Неизвестный товар",
+            "article": art,
+            "department": dept,
+            "lsp": lsp,
+            "is_unknown": is_unknown,
+        }
+        if diff < 0:
+            shortages.append(rec)
+        else:
+            surpluses.append(rec)
+
+    def _prep(item: dict):
+        toks = _name_tokens_local(item["name"])
+        art = re.sub(r"\s+", "", item["article"].upper())
+        return (
+            float(item["lsp"] or 0.0),
+            item["department"].lower(),
+            art,
+            toks,
+            set(toks),
+            " ".join(toks),
+            bool(item["is_unknown"]),
+        )
+
+    sh_meta = [_prep(x) for x in shortages]
+    su_meta = [_prep(x) for x in surpluses]
+
+    # Инвертированный индекс по словам названия и 6-символьному префиксу артикула
+    tok_to_su: Dict[str, List[int]] = {}
+    art_to_su: Dict[str, List[int]] = {}
+    for ui, (_lsp, _dept, art, _toks, tset, _joined, is_unk) in enumerate(su_meta):
+        if is_unk:
+            continue
+        for tk in tset:
+            tok_to_su.setdefault(tk, []).append(ui)
+        if len(art) >= 6:
+            art_to_su.setdefault(art[:6], []).append(ui)
+
+    candidates: List[tuple] = []
+    for si, (lsp_a, dept_a, art_a, toks_a, tset_a, joined_a, is_unk_a) in enumerate(sh_meta):
+        if is_unk_a:
+            continue
+        cand_uis: set = set()
+        for tk in tset_a:
+            hit = tok_to_su.get(tk)
+            if hit and len(hit) <= 80:
+                cand_uis.update(hit)
+        if len(art_a) >= 6:
+            hit_a = art_to_su.get(art_a[:6])
+            if hit_a and len(hit_a) <= 120:
+                cand_uis.update(hit_a)
+        if not cand_uis:
+            continue
+
+        sh = shortages[si]
+        for ui in cand_uis:
+            lsp_b, dept_b, art_b, toks_b, tset_b, joined_b, is_unk_b = su_meta[ui]
+            if is_unk_b:
+                continue
+            # Вето №1: разные отделы
+            if dept_a and dept_b and dept_a != dept_b:
+                continue
+            # Вето №2: разница цены ЛСП > 2%
+            price_bonus = 0.0
+            if lsp_a > 0 and lsp_b > 0:
+                rel = abs(lsp_a - lsp_b) / max(lsp_a, lsp_b)
+                if rel > 0.02:
+                    continue
+                price_bonus = 0.22 if rel <= 0.001 else 0.14
+
+            art_score = 0.0
+            if len(art_a) >= 6 and len(art_b) >= 6 and art_a[:6] == art_b[:6]:
+                pref_len = 6
+                for ch1, ch2 in zip(art_a[6:], art_b[6:]):
+                    if ch1 == ch2:
+                        pref_len += 1
+                    else:
+                        break
+                art_score = min(0.95, 0.55 + 0.40 * (pref_len / max(len(art_a), len(art_b))))
+
+            inter = tset_a & tset_b
+            if not inter and art_score < 0.65:
+                continue
+
+            min_score = 0.68 if (lsp_a > 0 and lsp_b > 0) else 0.75
+
+            if toks_a and toks_b:
+                jaccard = len(inter) / max(1, len(tset_a | tset_b))
+                lead_match = 0
+                for w1, w2 in zip(toks_a[:3], toks_b[:3]):
+                    if w1 == w2:
+                        lead_match += 1
+                    else:
+                        break
+                lead_bonus = 0.18 if lead_match >= 2 else (0.10 if lead_match == 1 else 0.0)
+                base_part = 0.45 * jaccard + lead_bonus + price_bonus
+                if base_part + 0.35 < min_score and art_score < min_score:
+                    continue
+                if art_score >= 0.95:
+                    score = round(art_score, 3)
+                else:
+                    sm = SequenceMatcher(None, joined_a, joined_b)
+                    if base_part + 0.35 * sm.quick_ratio() < min_score and art_score < min_score:
+                        continue
+                    name_score = base_part + 0.35 * sm.ratio()
+                    score = round(min(0.99, max(name_score, art_score)), 3)
+            else:
+                score = round(art_score, 3)
+
+            if score >= min_score:
+                su = surpluses[ui]
+                comp_qty = min(abs(sh["orig_diff"]), su["orig_diff"])
+                unit_lsp = lsp_a or lsp_b
+                candidates.append((score, comp_qty * max(unit_lsp, 1.0), si, ui))
+
+    # Сортируем кандидатов от самых точных и крупных по сумме
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+
+    rem_sh = [abs(x["orig_diff"]) for x in shortages]
+    rem_su = [x["orig_diff"] for x in surpluses]
+    closed_sh = [0.0] * len(shortages)
+    closed_su = [0.0] * len(surpluses)
+    closed_pairs = 0
+    closed_qty_total = 0.0
+    closed_lsp_total = 0.0
+
+    for _score, _w, si, ui in candidates:
+        if rem_sh[si] <= 1e-9 or rem_su[ui] <= 1e-9:
+            continue
+        comp = min(rem_sh[si], rem_su[ui])
+        rem_sh[si] = round(rem_sh[si] - comp, 4)
+        rem_su[ui] = round(rem_su[ui] - comp, 4)
+        closed_sh[si] = round(closed_sh[si] + comp, 4)
+        closed_su[ui] = round(closed_su[ui] + comp, 4)
+        closed_pairs += 1
+        closed_qty_total += comp
+        unit_lsp = shortages[si]["lsp"] or surpluses[ui]["lsp"]
+        closed_lsp_total += comp * unit_lsp
+
+    net_rows: List[dict] = []
+    short_lsp_sum = 0.0
+    surp_lsp_sum = 0.0
+    short_cnt = 0
+    surp_cnt = 0
+
+    for si, item in enumerate(shortages):
+        if rem_sh[si] <= 1e-9:
+            continue
+        net_diff = -rem_sh[si]
+        net_lsp = round(net_diff * item["lsp"], 2)
+        short_lsp_sum += net_lsp
+        short_cnt += 1
+        net_rows.append({
+            "barcode": item["barcode"],
+            "b_qty": item["b_qty"],
+            "s_qty": item["s_qty"],
+            "orig_diff": item["orig_diff"],
+            "net_diff": net_diff,
+            "closed_qty": closed_sh[si],
+            "unit_lsp": item["lsp"],
+            "net_lsp": net_lsp,
+            "name": item["name"],
+        })
+
+    for ui, item in enumerate(surpluses):
+        if rem_su[ui] <= 1e-9:
+            continue
+        net_diff = rem_su[ui]
+        net_lsp = round(net_diff * item["lsp"], 2)
+        surp_lsp_sum += net_lsp
+        surp_cnt += 1
+        net_rows.append({
+            "barcode": item["barcode"],
+            "b_qty": item["b_qty"],
+            "s_qty": item["s_qty"],
+            "orig_diff": item["orig_diff"],
+            "net_diff": net_diff,
+            "closed_qty": closed_su[ui],
+            "unit_lsp": item["lsp"],
+            "net_lsp": net_lsp,
+            "name": item["name"],
+        })
+
+    # Сортировка от самых крупных расхождений по сумме ЛСП к меньшим
+    net_rows.sort(key=lambda r: (abs(r["net_lsp"]), abs(r["net_diff"])), reverse=True)
+
+    return {
+        "rows": net_rows,
+        "closed_pairs": closed_pairs,
+        "closed_qty": round(closed_qty_total, 4),
+        "closed_lsp": round(closed_lsp_total, 2),
+        "short_cnt": short_cnt,
+        "surp_cnt": surp_cnt,
+        "short_lsp": round(short_lsp_sum, 2),
+        "surp_lsp": round(surp_lsp_sum, 2),
+        "net_lsp": round(short_lsp_sum + surp_lsp_sum, 2),
+    }
 
 
 class _OneCSpinnerWidget(QWidget):
@@ -67,7 +371,7 @@ class _OneCSpinnerWidget(QWidget):
         for i in range(segments):
             dist = (self._step - i) % segments
             if dist == 0:
-                color = QColor("#FACC15")  # Ярко-жёлтый активный сегмент
+                color = QColor("#FACC15")
             elif dist == 1:
                 color = QColor("#FDE047")
             elif dist == 2:
@@ -198,16 +502,22 @@ def _parse_sverka_xlsx_rows(xlsx_bytes: bytes) -> Tuple[List[tuple], List[tuple]
 
 class Lookup1CMixin:
     def _build_lookup_tab(self) -> QWidget:
-        # Внутреннее состояние сверки
         self._sverka_rows_all: List[tuple] = []
         self._sverka_rows_diff: List[tuple] = []
+        self._sverka_lsp_rows: List[dict] = []
+        self._sverka_lsp_summary: dict = {}
+        self._sverka_lsp_filter_mode: str = "all"  # "all" | "short" | "surp"
+        self._sverka_baza_lsp: float = 0.0
+        self._sverka_fact_lsp: float = 0.0
+        self._sverka_net_lsp: float = 0.0
         self._sverka_xlsx_bytes: Optional[bytes] = None
         self._sverka_filename: str = ""
         self._sverka_stats: dict = {}
         self._sverka_in_progress: bool = False
+        self._sverka_lsp_in_progress: bool = False
         self._sverka_poll_started: float = 0.0
         self._sverka_detail_bc: str = ""
-        self._sverka_active_sheet: int = 0  # 0=Все позиции, 1=Только разницы, 2=Детали
+        self._sverka_active_sheet: int = 0  # 0=Все позиции, 1=Только разницы, 2=Детали, 3=Разбор ЛСП
 
         self._sverka_sync_timer = QTimer(self)
         self._sverka_sync_timer.setInterval(1200)
@@ -278,7 +588,7 @@ class Lookup1CMixin:
         host_lay.setContentsMargins(1, 1, 1, 1)
         host_lay.setSpacing(0)
 
-        # 3.1 Верхняя панель над таблицей: Поиск + Сводка + Кнопка «Экспорт в Excel»
+        # 3.1 Верхняя панель над таблицей: Поиск + Сводка + Кликабельная сумма ЛСП + Экспорт в Excel
         tb_bar = QFrame()
         tb_bar.setStyleSheet(
             "QFrame { background: #F8FAFC; border-bottom: 1px solid #E2E8F0; }"
@@ -289,14 +599,21 @@ class Lookup1CMixin:
 
         self.inp_sverka_filter = QLineEdit()
         self.inp_sverka_filter.setFixedHeight(28)
-        self.inp_sverka_filter.setMaximumWidth(320)
-        self.inp_sverka_filter.setPlaceholderText("🔍 Фильтр по штрихкоду или наименованию...")
+        self.inp_sverka_filter.setMaximumWidth(260)
+        self.inp_sverka_filter.setPlaceholderText("🔍 Фильтр по штрихкоду / названию...")
         self.inp_sverka_filter.textChanged.connect(self._render_sverka_tables)
 
         self.lbl_sverka_stats = QLabel("Нажмите «Сделать сверку», чтобы построить отчёт по филиалу")
         self.lbl_sverka_stats.setStyleSheet(
             "color: #475569; font-size: 8.5pt; font-weight: 600; border: none; background: transparent;"
         )
+
+        # Кликабельная кнопка-бейдж общей суммы ЛСП («Фишка v1.1.0»)
+        self.btn_sverka_lsp = QPushButton("")
+        self.btn_sverka_lsp.setFixedHeight(28)
+        self.btn_sverka_lsp.setVisible(False)
+        self.btn_sverka_lsp.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sverka_lsp.clicked.connect(self._on_open_lsp_breakdown)
 
         self.btn_export_sverka_xlsx = QPushButton("📥 Экспорт в Excel")
         self.btn_export_sverka_xlsx.setObjectName("ExcelGreen")
@@ -308,10 +625,11 @@ class Lookup1CMixin:
 
         tb_lay.addWidget(self.inp_sverka_filter)
         tb_lay.addWidget(self.lbl_sverka_stats, 1)
+        tb_lay.addWidget(self.btn_sverka_lsp)
         tb_lay.addWidget(self.btn_export_sverka_xlsx)
         host_lay.addWidget(tb_bar)
 
-        # 3.2 Стек из 3 листов: [0] Все позиции, [1] Только разницы, [2] Детали штрихкода
+        # 3.2 Стек из 4 листов: [0] Все позиции, [1] Только разницы, [2] Детали, [3] Разбор ЛСП
         self.sverka_stack = QStackedWidget()
 
         self.tbl_sverka_all = self._create_sverka_table()
@@ -355,9 +673,72 @@ class Lookup1CMixin:
         dh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         det_lay.addWidget(self.tbl_detail_locs, 1)
 
+        # Лист 4: Чистый разбор ЛСП (без пересорта — только незакрытые товары 1-к-1)
+        lsp_page = QWidget()
+        lsp_lay = QVBoxLayout(lsp_page)
+        lsp_lay.setContentsMargins(0, 0, 0, 0)
+        lsp_lay.setSpacing(0)
+
+        lsp_hdr_bar = QFrame()
+        lsp_hdr_bar.setStyleSheet(
+            "QFrame { background: #F1F5F9; border-bottom: 1px solid #CBD5E1; }"
+        )
+        lsp_hdr_lay = QHBoxLayout(lsp_hdr_bar)
+        lsp_hdr_lay.setContentsMargins(10, 5, 10, 5)
+        lsp_hdr_lay.setSpacing(6)
+
+        self.lbl_lsp_summary = QLabel("Нажмите на сумму ЛСП в шапке для расчёта чистых расхождений")
+        self.lbl_lsp_summary.setStyleSheet(
+            "color: #334155; font-size: 8.5pt; font-weight: 700; border: none; background: transparent;"
+        )
+
+        self.btn_lsp_flt_all = QPushButton("Все")
+        self.btn_lsp_flt_short = QPushButton("🔴 Недостачи")
+        self.btn_lsp_flt_surp = QPushButton("🔵 Излишки")
+        for mode_key, btn_f in (
+            ("all", self.btn_lsp_flt_all),
+            ("short", self.btn_lsp_flt_short),
+            ("surp", self.btn_lsp_flt_surp),
+        ):
+            btn_f.setCheckable(True)
+            btn_f.setFixedHeight(24)
+            btn_f.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_f.clicked.connect(lambda _=False, m=mode_key: self._set_lsp_filter_mode(m))
+
+        lsp_hdr_lay.addWidget(self.lbl_lsp_summary, 1)
+        lsp_hdr_lay.addWidget(self.btn_lsp_flt_all)
+        lsp_hdr_lay.addWidget(self.btn_lsp_flt_short)
+        lsp_hdr_lay.addWidget(self.btn_lsp_flt_surp)
+        lsp_lay.addWidget(lsp_hdr_bar)
+
+        self.tbl_sverka_lsp = QTableWidget(0, 6)
+        self.tbl_sverka_lsp.setHorizontalHeaderLabels(
+            ["Штрихкод", "База", "Подсчёт", "Разница", "Сумма ЛСП", "Наименование"]
+        )
+        self.tbl_sverka_lsp.setAlternatingRowColors(True)
+        self.tbl_sverka_lsp.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.tbl_sverka_lsp.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.tbl_sverka_lsp.verticalHeader().setVisible(False)
+        self.tbl_sverka_lsp.verticalHeader().setDefaultSectionSize(26)
+        lh = self.tbl_sverka_lsp.horizontalHeader()
+        lh.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        lh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        lh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        lh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        lh.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        lh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.tbl_sverka_lsp.setColumnWidth(0, 140)
+        self.tbl_sverka_lsp.setColumnWidth(1, 76)
+        self.tbl_sverka_lsp.setColumnWidth(2, 76)
+        self.tbl_sverka_lsp.setColumnWidth(3, 82)
+        self.tbl_sverka_lsp.setColumnWidth(4, 128)
+        self.tbl_sverka_lsp.cellDoubleClicked.connect(self._on_lsp_row_double_clicked)
+        lsp_lay.addWidget(self.tbl_sverka_lsp, 1)
+
         self.sverka_stack.addWidget(self.tbl_sverka_all)
         self.sverka_stack.addWidget(self.tbl_sverka_diff)
         self.sverka_stack.addWidget(detail_page)
+        self.sverka_stack.addWidget(lsp_page)
         host_lay.addWidget(self.sverka_stack, 1)
 
         # 3.3 Нижняя миниатюрная панель листов (в стиле Excel footer sheet tabs)
@@ -374,15 +755,22 @@ class Lookup1CMixin:
         self.btn_sheet_diff = QPushButton("Только разницы")
         self.btn_sheet_detail = QPushButton("Детали")
         self.btn_sheet_detail.setVisible(False)
+        self.btn_sheet_lsp = QPushButton("💰 Разбор ЛСП")
+        self.btn_sheet_lsp.setVisible(False)
 
-        for idx, b in enumerate((self.btn_sheet_all, self.btn_sheet_diff, self.btn_sheet_detail)):
+        for idx, b in enumerate((
+            self.btn_sheet_all,
+            self.btn_sheet_diff,
+            self.btn_sheet_detail,
+            self.btn_sheet_lsp,
+        )):
             b.setCheckable(True)
             b.setFixedHeight(26)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, i=idx: self._switch_sverka_sheet(i))
             sh_lay.addWidget(b)
 
-        self.lbl_sheet_hint = QLabel("💡 Двойной клик по штрихкоду — кто и где считал")
+        self.lbl_sheet_hint = QLabel("💡 2× клик по штрихкоду — локации • Клик по ЛСП — разбор без пересорта")
         self.lbl_sheet_hint.setStyleSheet(
             "color: #64748B; font-size: 8pt; font-weight: 500; border: none; background: transparent;"
         )
@@ -395,6 +783,7 @@ class Lookup1CMixin:
         self.sverka_host.overlay = self._sverka_overlay
 
         lay.addWidget(self.sverka_host, 1)
+        self._apply_lsp_filter_btn_styles()
         self._switch_sverka_sheet(0)
         return w
 
@@ -430,15 +819,78 @@ class Lookup1CMixin:
             "border-radius: 0px; padding: 2px 12px; font-size: 8.5pt; font-weight: 600; min-height: 0; }"
             "QPushButton:hover { background: #F1F5F9; color: #0F172A; }"
         )
-        for idx, b in enumerate((self.btn_sheet_all, self.btn_sheet_diff, self.btn_sheet_detail)):
+        for idx, b in enumerate((
+            self.btn_sheet_all,
+            self.btn_sheet_diff,
+            self.btn_sheet_detail,
+            self.btn_sheet_lsp,
+        )):
             is_act = (idx == self._sverka_active_sheet)
             b.setChecked(is_act)
             b.setStyleSheet(active_css if is_act else idle_css)
+
+    def _apply_lsp_filter_btn_styles(self) -> None:
+        act_css = (
+            "QPushButton { background: #005A9E; color: #FFFFFF; border: 1px solid #004578; "
+            "border-radius: 2px; padding: 1px 9px; font-size: 8pt; font-weight: 700; min-height: 0; }"
+        )
+        idle_css = (
+            "QPushButton { background: #FFFFFF; color: #334155; border: 1px solid #CBD5E1; "
+            "border-radius: 2px; padding: 1px 9px; font-size: 8pt; font-weight: 600; min-height: 0; }"
+            "QPushButton:hover { background: #E2E8F0; }"
+        )
+        for mode_key, btn_f in (
+            ("all", self.btn_lsp_flt_all),
+            ("short", self.btn_lsp_flt_short),
+            ("surp", self.btn_lsp_flt_surp),
+        ):
+            is_act = (mode_key == self._sverka_lsp_filter_mode)
+            btn_f.setChecked(is_act)
+            btn_f.setStyleSheet(act_css if is_act else idle_css)
+
+    def _set_lsp_filter_mode(self, mode: str) -> None:
+        self._sverka_lsp_filter_mode = mode
+        self._apply_lsp_filter_btn_styles()
+        self._render_lsp_breakdown_table()
 
     def _switch_sverka_sheet(self, idx: int) -> None:
         self._sverka_active_sheet = idx
         self.sverka_stack.setCurrentIndex(idx)
         self._apply_sheet_tab_styles()
+
+    def _update_header_lsp_badge(self) -> None:
+        """Обновляет кнопку общей суммы ЛСП в шапке таблицы (Danger при минусе, Primary при плюсе)."""
+        diff_lsp = self._sverka_net_lsp
+        baza_txt = _fmt_lsp_money(self._sverka_baza_lsp, signed=False)
+        fact_txt = _fmt_lsp_money(self._sverka_fact_lsp, signed=False)
+        diff_txt = _fmt_lsp_money(diff_lsp, signed=True)
+
+        self.btn_sverka_lsp.setText(f"💰 ЛСП: {diff_txt}")
+        self.btn_sverka_lsp.setToolTip(
+            f"База 1С: {baza_txt} сум\n"
+            f"Подсчёт: {fact_txt} сум\n"
+            f"Разница (Подсчёт − База): {diff_txt} сум\n\n"
+            f"Нажмите, чтобы разложить по товарам (с автоматическим вычетом пересорта)"
+        )
+        if diff_lsp < -0.5:
+            self.btn_sverka_lsp.setStyleSheet(
+                "QPushButton { background: #B91C1C; color: #FFFFFF; border: 1px solid #991B1B; "
+                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
+                "QPushButton:hover { background: #DC2626; }"
+            )
+        elif diff_lsp > 0.5:
+            self.btn_sverka_lsp.setStyleSheet(
+                "QPushButton { background: #005A9E; color: #FFFFFF; border: 1px solid #004578; "
+                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
+                "QPushButton:hover { background: #006CBE; }"
+            )
+        else:
+            self.btn_sverka_lsp.setStyleSheet(
+                "QPushButton { background: #107C41; color: #FFFFFF; border: 1px solid #0B5A2E; "
+                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
+                "QPushButton:hover { background: #14944E; }"
+            )
+        self.btn_sverka_lsp.setVisible(True)
 
     # =========================================================================
     # Загрузка ostatka.xlsx для текущего филиала
@@ -512,9 +964,12 @@ class Lookup1CMixin:
         self.btn_run_sverka.setEnabled(False)
         self.btn_run_sverka.setText("⏳ Сверка...")
         self.btn_export_sverka_xlsx.setEnabled(False)
+        self.btn_sverka_lsp.setVisible(False)
+        self.btn_sheet_lsp.setVisible(False)
+        self._sverka_lsp_rows = []
+        self._sverka_lsp_summary = {}
         self.sverka_banner.setVisible(False)
 
-        # Проверяем, есть ли невыгруженные сеансы в текущем филиале
         sessions = getattr(self, "_last_sessions", []) or []
         need_silent_upload = any(not bool(s.get("is_uploaded")) for s in sessions)
 
@@ -534,7 +989,6 @@ class Lookup1CMixin:
                     self._sverka_sync_timer.start()
 
             def _force_err(_e: str) -> None:
-                # Даже если force_upload не ответил, продолжаем живую сверку по live_scan_items
                 self._execute_reconcile_table(br, ost_bytes)
 
             self._start_worker(
@@ -582,11 +1036,14 @@ class Lookup1CMixin:
 
     def _execute_reconcile_table(self, br: str, ost_bytes: bytes) -> None:
         self._sverka_overlay.show_message("Отчет формируется...")
+        cat_snap = dict(getattr(self, "_catalog_by_bc", None) or {})
+        ost_snap = dict(getattr(self, "_ostatka_map", None) or {})
 
         def _work():
             xlsx_bytes, fname, stats = control_engine.run_branch_reconcile(br, ost_bytes)
             rows_all, rows_diff = _parse_sverka_xlsx_rows(xlsx_bytes)
-            return xlsx_bytes, fname, stats, rows_all, rows_diff
+            baza_lsp, fact_lsp, net_lsp = compute_sverka_lsp_totals(rows_all, cat_snap, ost_snap)
+            return xlsx_bytes, fname, stats, rows_all, rows_diff, baza_lsp, fact_lsp, net_lsp
 
         def _ok(res) -> None:
             self._sverka_in_progress = False
@@ -595,12 +1052,15 @@ class Lookup1CMixin:
             self.btn_run_sverka.setText("📊 Сделать сверку")
             if self._current_branch != br:
                 return
-            xlsx_bytes, fname, stats, rows_all, rows_diff = res
+            xlsx_bytes, fname, stats, rows_all, rows_diff, baza_lsp, fact_lsp, net_lsp = res
             self._sverka_xlsx_bytes = xlsx_bytes
             self._sverka_filename = fname
             self._sverka_stats = stats or {}
             self._sverka_rows_all = rows_all
             self._sverka_rows_diff = rows_diff
+            self._sverka_baza_lsp = baza_lsp
+            self._sverka_fact_lsp = fact_lsp
+            self._sverka_net_lsp = net_lsp
             self.btn_export_sverka_xlsx.setEnabled(True)
 
             matched = stats.get("matched", stats.get("match_cnt", 0))
@@ -610,6 +1070,7 @@ class Lookup1CMixin:
                 f"Всего: {len(rows_all):,}  •  ✅ Совпало: {matched}  •  "
                 f"🔴 Недостач: {short}  •  🟢 Излишков: {surp}".replace(",", " ")
             )
+            self._update_header_lsp_badge()
             self.btn_sheet_all.setText(f"Все позиции ({len(rows_all)})")
             self.btn_sheet_diff.setText(f"Только разницы ({len(rows_diff)})")
             self._render_sverka_tables()
@@ -624,17 +1085,20 @@ class Lookup1CMixin:
     def _abort_sverka_ui(self) -> None:
         self._sverka_sync_timer.stop()
         self._sverka_in_progress = False
+        self._sverka_lsp_in_progress = False
         self._sverka_overlay.hide_overlay()
         self.btn_run_sverka.setEnabled(bool(self._ostatka_map))
         self.btn_run_sverka.setText("📊 Сделать сверку")
 
     # =========================================================================
-    # Отрисовка таблиц (Все позиции + Только разницы)
+    # Отрисовка таблиц (Все позиции + Только разницы + Разбор ЛСП)
     # =========================================================================
     def _render_sverka_tables(self) -> None:
         q = self.inp_sverka_filter.text().strip().lower()
         self._fill_sverka_table(self.tbl_sverka_all, self._sverka_rows_all, q)
         self._fill_sverka_table(self.tbl_sverka_diff, self._sverka_rows_diff, q)
+        if self._sverka_lsp_rows:
+            self._render_lsp_breakdown_table()
 
     def _fill_sverka_table(self, tbl: QTableWidget, src_rows: List[tuple], query: str) -> None:
         if query:
@@ -680,6 +1144,163 @@ class Lookup1CMixin:
                 tbl.setItem(r_i, 4, c4)
         finally:
             tbl.setUpdatesEnabled(True)
+
+    # =========================================================================
+    # ФИШКА v1.1.0: Клик по сумме ЛСП -> Авто-Пересорт -> 4-я вкладка «Разбор ЛСП»
+    # =========================================================================
+    def _on_open_lsp_breakdown(self) -> None:
+        if not self._current_branch or not self._sverka_rows_all or self._sverka_lsp_in_progress:
+            return
+        if self.btn_sheet_lsp.isVisible() and self._sverka_lsp_summary:
+            self._switch_sverka_sheet(3)
+            return
+
+        br = self._current_branch
+        self._sverka_lsp_in_progress = True
+        self.btn_sverka_lsp.setEnabled(False)
+        self._sverka_overlay.show_message("Отчет формируется...")
+
+        rows_diff_snap = list(self._sverka_rows_diff)
+        cat_snap = dict(getattr(self, "_catalog_by_bc", None) or {})
+        ost_snap = dict(getattr(self, "_ostatka_map", None) or {})
+
+        def _work():
+            return compute_net_lsp_discrepancies(rows_diff_snap, cat_snap, ost_snap)
+
+        def _ok(res: dict) -> None:
+            self._sverka_lsp_in_progress = False
+            self.btn_sverka_lsp.setEnabled(True)
+            self._sverka_overlay.hide_overlay()
+            if self._current_branch != br:
+                return
+            self._sverka_lsp_rows = res.get("rows") or []
+            self._sverka_lsp_summary = res
+            self._sverka_lsp_filter_mode = "all"
+            self._apply_lsp_filter_btn_styles()
+
+            closed_pairs = int(res.get("closed_pairs") or 0)
+            short_lsp_txt = _fmt_lsp_money(res.get("short_lsp", 0.0), signed=True)
+            surp_lsp_txt = _fmt_lsp_money(res.get("surp_lsp", 0.0), signed=True)
+            net_lsp_txt = _fmt_lsp_money(res.get("net_lsp", 0.0), signed=True)
+
+            self.lbl_lsp_summary.setText(
+                f"Чистых позиций: {len(self._sverka_lsp_rows)} (скрыто пересортом: {closed_pairs} пар)  •  "
+                f"🔴 Недостача: {short_lsp_txt}  •  🔵 Излишек: {surp_lsp_txt}  •  Итого: {net_lsp_txt}"
+            )
+            self.btn_sheet_lsp.setText(f"💰 Разбор ЛСП ({len(self._sverka_lsp_rows)})")
+            self.btn_sheet_lsp.setVisible(True)
+            self._render_lsp_breakdown_table()
+            self._switch_sverka_sheet(3)
+
+        def _err(e: str) -> None:
+            self._sverka_lsp_in_progress = False
+            self.btn_sverka_lsp.setEnabled(True)
+            self._sverka_overlay.hide_overlay()
+            QMessageBox.warning(self, "Ошибка расчёта ЛСП", str(e))
+
+        self._start_worker(_work, _ok, _err)
+
+    def _render_lsp_breakdown_table(self) -> None:
+        q = self.inp_sverka_filter.text().strip().lower()
+        mode = self._sverka_lsp_filter_mode
+        rows = []
+        for r in self._sverka_lsp_rows:
+            if mode == "short" and r["net_diff"] >= 0:
+                continue
+            if mode == "surp" and r["net_diff"] <= 0:
+                continue
+            if q and (q not in r["barcode"].lower() and q not in r["name"].lower()):
+                continue
+            rows.append(r)
+
+        tbl = self.tbl_sverka_lsp
+        tbl.setUpdatesEnabled(False)
+        try:
+            tbl.setRowCount(len(rows))
+            red_bg = QColor("#FEE2E2")
+            red_fg = QColor("#B91C1C")
+            blu_bg = QColor("#DBEAFE")
+            blu_fg = QColor("#005A9E")
+            bold_font = QFont()
+            bold_font.setBold(True)
+
+            for r_i, it in enumerate(rows):
+                net_diff = it["net_diff"]
+                net_lsp = it["net_lsp"]
+                sign_d = "+" if net_diff > 0 else ""
+
+                c0 = QTableWidgetItem(it["barcode"])
+                c1 = QTableWidgetItem(fmt_qty(it["b_qty"]))
+                c2 = QTableWidgetItem(fmt_qty(it["s_qty"]))
+                c3 = QTableWidgetItem(f"{sign_d}{fmt_qty(net_diff)}")
+                c4 = QTableWidgetItem(_fmt_lsp_money(net_lsp, signed=True))
+                c5 = QTableWidgetItem(it["name"])
+
+                for col_item in (c1, c2, c3, c4):
+                    col_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+                if it.get("closed_qty", 0.0) > 1e-9:
+                    tip = (
+                        f"Исходная разница: {fmt_qty(it['orig_diff'])} шт.\n"
+                        f"Закрыто пересортом: {fmt_qty(it['closed_qty'])} шт.\n"
+                        f"Чистый остаток: {sign_d}{fmt_qty(net_diff)} шт."
+                    )
+                    c3.setToolTip(tip)
+                    c4.setToolTip(tip)
+
+                if net_diff < -1e-9:
+                    c3.setBackground(red_bg)
+                    c3.setForeground(red_fg)
+                    c3.setFont(bold_font)
+                    c4.setBackground(red_bg)
+                    c4.setForeground(red_fg)
+                    c4.setFont(bold_font)
+                elif net_diff > 1e-9:
+                    c3.setBackground(blu_bg)
+                    c3.setForeground(blu_fg)
+                    c3.setFont(bold_font)
+                    c4.setBackground(blu_bg)
+                    c4.setForeground(blu_fg)
+                    c4.setFont(bold_font)
+
+                tbl.setItem(r_i, 0, c0)
+                tbl.setItem(r_i, 1, c1)
+                tbl.setItem(r_i, 2, c2)
+                tbl.setItem(r_i, 3, c3)
+                tbl.setItem(r_i, 4, c4)
+                tbl.setItem(r_i, 5, c5)
+        finally:
+            tbl.setUpdatesEnabled(True)
+
+    def _on_lsp_row_double_clicked(self, row: int, _col: int) -> None:
+        """Двойной клик в 4-й вкладке «Разбор ЛСП» открывает 3-ю вкладку локаций штрихкода."""
+        tbl = self.tbl_sverka_lsp
+        if not self._current_branch or row < 0 or row >= tbl.rowCount():
+            return
+        it_bc = tbl.item(row, 0)
+        if not it_bc:
+            return
+        bc = it_bc.text().strip()
+        if not bc:
+            return
+        baza_txt = tbl.item(row, 1).text() if tbl.item(row, 1) else "0"
+        cnt_txt = tbl.item(row, 2).text() if tbl.item(row, 2) else "0"
+        diff_txt = tbl.item(row, 3).text() if tbl.item(row, 3) else "0"
+        lsp_txt = tbl.item(row, 4).text() if tbl.item(row, 4) else "0"
+        name_txt = tbl.item(row, 5).text() if tbl.item(row, 5) else ""
+
+        self._sverka_detail_bc = bc
+        self._pending_lookup_query = bc
+        self.btn_sheet_detail.setText(f"📍 {bc}")
+        self.btn_sheet_detail.setVisible(True)
+        self._switch_sverka_sheet(2)
+
+        title = f"{name_txt}  •  Штрихкод: {bc}" if name_txt else f"Штрихкод: {bc}"
+        self.lbl_detail_title.setText(title)
+        self.lbl_detail_metrics.setText(
+            f"База 1С: {baza_txt}   |   Подсчёт: {cnt_txt}   |   Разница: {diff_txt}   |   ЛСП: {lsp_txt}"
+        )
+        self._load_barcode_locations(bc)
 
     # =========================================================================
     # Шаг 4: Кнопка «Экспорт в Excel»
@@ -749,12 +1370,16 @@ class Lookup1CMixin:
             rows = res.get("rows") or []
             self.tbl_detail_locs.setRowCount(len(rows))
             for r_i, it in enumerate(rows):
+                qty_val = it.get("qty") if it.get("qty") is not None else it.get("quantity", 0)
+                st_txt = str(it.get("status") or "").strip()
+                if not st_txt:
+                    st_txt = "✅ Выгружен" if it.get("is_uploaded") else "🟢 В эфире"
                 vals = (
                     str(it.get("location") or "—"),
                     str(it.get("employee") or "—"),
                     str(it.get("department") or "—"),
-                    fmt_qty(it.get("quantity", 0)),
-                    str(it.get("status") or "—"),
+                    fmt_qty(qty_val),
+                    st_txt,
                 )
                 for c_i, v in enumerate(vals):
                     cell = QTableWidgetItem(v)
@@ -786,14 +1411,23 @@ class Lookup1CMixin:
         if hasattr(self, "_sverka_overlay"):
             self._sverka_overlay.hide_overlay()
         self._sverka_in_progress = False
+        self._sverka_lsp_in_progress = False
         self._pending_lookup_query = ""
         self._sverka_detail_bc = ""
         self._sverka_rows_all = []
         self._sverka_rows_diff = []
+        self._sverka_lsp_rows = []
+        self._sverka_lsp_summary = {}
+        self._sverka_lsp_filter_mode = "all"
+        self._sverka_baza_lsp = 0.0
+        self._sverka_fact_lsp = 0.0
+        self._sverka_net_lsp = 0.0
         self._sverka_xlsx_bytes = None
         self._sverka_filename = ""
         if hasattr(self, "sverka_banner"):
             self.sverka_banner.setVisible(False)
+        if hasattr(self, "btn_sverka_lsp"):
+            self.btn_sverka_lsp.setVisible(False)
         if hasattr(self, "btn_export_sverka_xlsx"):
             self.btn_export_sverka_xlsx.setEnabled(False)
         if hasattr(self, "inp_sverka_filter"):
@@ -804,8 +1438,13 @@ class Lookup1CMixin:
             self.tbl_sverka_diff.setRowCount(0)
         if hasattr(self, "tbl_detail_locs"):
             self.tbl_detail_locs.setRowCount(0)
+        if hasattr(self, "tbl_sverka_lsp"):
+            self.tbl_sverka_lsp.setRowCount(0)
         if hasattr(self, "btn_sheet_detail"):
             self.btn_sheet_detail.setVisible(False)
+        if hasattr(self, "btn_sheet_lsp"):
+            self.btn_sheet_lsp.setVisible(False)
+        if hasattr(self, "btn_sheet_all"):
             self.btn_sheet_all.setText("Все позиции")
             self.btn_sheet_diff.setText("Только разницы")
             self._switch_sverka_sheet(0)
