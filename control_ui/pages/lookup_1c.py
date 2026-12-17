@@ -1279,11 +1279,11 @@ class Lookup1CMixin:
             short_lsp_txt = _fmt_lsp_money(res.get("short_lsp", 0.0), signed=True)
             surp_lsp_txt = _fmt_lsp_money(res.get("surp_lsp", 0.0), signed=True)
             net_lsp_txt = _fmt_lsp_money(res.get("net_lsp", 0.0), signed=True)
-            zero_note = f"  •  ⚠ без цены ЛСП: {zero_lsp_cnt}" if zero_lsp_cnt > 0 else ""
+            zero_note = f"  •  ⚠ без ЛСП: {zero_lsp_cnt}" if zero_lsp_cnt > 0 else ""
 
             self.lbl_lsp_summary.setText(
-                f"Чистых позиций: {len(self._sverka_lsp_rows)} (скрыто пересортом: {closed_pairs} пар)  •  "
-                f"🔴 Недостача: {short_lsp_txt}  •  🔵 Излишек: {surp_lsp_txt}  •  Итого: {net_lsp_txt}{zero_note}"
+                f"Чистых: {len(self._sverka_lsp_rows)} (пересорт: {closed_pairs})  •  "
+                f"🔴 {short_lsp_txt}  •  🔵 {surp_lsp_txt}  •  Итого: {net_lsp_txt}{zero_note}"
             )
             self.btn_lsp_flt_closed.setText(f"🔀 Закрыто ({closed_pairs})")
             self.btn_sheet_lsp.setText(f"💰 Разбор ЛСП ({len(self._sverka_lsp_rows)})")
