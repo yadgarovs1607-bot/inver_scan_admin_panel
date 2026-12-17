@@ -40,8 +40,30 @@ from control_ui.constants import fmt_qty
 
 _PERESORT_STOP = {
     "шт", "гр", "г", "кг", "мл", "л", "см", "мм", "уп", "пач", "бут", "бан",
-    "для", "дет", "детск", "детский", "детская", "детское", "с", "и", "в", "на", "по",
+    "для", "дет", "детск", "детский", "детская", "детское", "детские", "с", "и", "в", "на", "по",
 }
+
+_GENERIC_TYPE_TOKENS = {
+    "зубная", "паста", "щетка", "щётка", "шампунь", "гель", "крем", "мыло", "порошок",
+    "масло", "пюре", "каша", "смесь", "сок", "подгузники", "подгузник", "трусики",
+    "салфетки", "салфетка", "бутылочка", "бутылочки", "бутылка", "пустышка", "пустышки",
+    "соска", "соски", "освежитель", "воздуха", "баллон", "сменный", "дезодорант",
+    "антиперспирант", "спрей", "роликовый", "жидкое", "кусковое", "влажные", "бумажные",
+    "средство", "кондиционер", "бальзам", "молочко", "лосьон", "пена", "пенка", "тоник",
+    "маска", "скраб", "лак", "краска", "бритва", "одноразовая", "мужская", "женская",
+    "волос", "зубов", "тела", "лица", "рук", "душа", "стирки", "мытья", "посуды",
+    "уборки", "носа", "ухода", "против", "без", "интимной", "гигиены", "купания",
+    "рулет", "печенье", "вафли", "конфеты", "шоколад", "батончик", "чай", "сырок",
+    "йогурт", "глазированный", "питьевой", "прорезыватели", "прорезыватель", "аспиратор",
+    "молокоотсос", "посуда", "набор", "наборы", "держатель", "контейнер", "ложка",
+    "сухая", "молочная", "подогреватель", "электрический", "стиральный", "автомат",
+    "брюки", "трико", "футболка", "платье", "куртка", "костюм", "двойка", "комплект",
+    "колготки", "носки", "шапка", "кепка", "обувь", "кроссовки", "сандалии", "тапочки",
+    "игрушка", "машинка", "кукла", "мягкая", "батарейка", "батарейки", "тетрадь", "ручка",
+}
+
+_MODEL_COLOR_ART_RE = re.compile(r"^([A-Z]\d{4,6})[A-Z]{2}\d{2,3}$")
+_PURE_NUM_OR_F_RE = re.compile(r"^(?:\d+|F\d{6,})$")
 
 
 def _fmt_lsp_money(val: float, signed: bool = False) -> str:
@@ -62,10 +84,26 @@ def _name_tokens_local(name: str) -> List[str]:
     for tok in clean.split():
         if len(tok) < 2 or tok.isdigit() or tok in _PERESORT_STOP:
             continue
-        if re.fullmatch(r"\d+(?:г|гр|мл|л|кг|шт|см|мм|м)", tok):
+        if re.fullmatch(r"\d+(?:г|гр|мл|л|кг|шт|см|мм|м|ml|gr|kg)", tok):
             continue
         out.append(tok)
     return out
+
+
+def _model_art_prefix(art: str) -> str:
+    """Возвращает модельный префикс только для структурированных артикулов (например, C00027BK001 -> C00027).
+    Для последовательных числовых (8447472) и F-кодов (F203300700119) возвращает пустую строку,
+    чтобы исключить ложные совпадения несвязанных товаров."""
+    if not art or _PURE_NUM_OR_F_RE.fullmatch(art):
+        return ""
+    m = _MODEL_COLOR_ART_RE.fullmatch(art)
+    if m:
+        return m.group(1)
+    if "_" in art:
+        base = art.split("_", 1)[0]
+        if len(base) >= 5:
+            return base
+    return ""
 
 
 def _lookup_item_meta(
@@ -73,8 +111,8 @@ def _lookup_item_meta(
     catalog_by_bc: Dict[str, dict],
     ostatka_map: Dict[str, dict],
     fallback_name: str = "",
-) -> Tuple[str, str, str, float]:
-    """Возвращает (product_name, article, department, unit_lsp) для штрихкода."""
+) -> Tuple[str, str, str, str, float]:
+    """Возвращает (product_name, article, department, product_type, unit_lsp) для штрихкода."""
     cat = catalog_by_bc.get(bc) or {}
     ost = ostatka_map.get(bc) or {}
     pname = str(
@@ -87,11 +125,12 @@ def _lookup_item_meta(
     ).strip()
     art = str(cat.get("article") or ost.get("article") or "").strip()
     dept = str(cat.get("department") or ost.get("department") or "").strip()
+    ptype = str(cat.get("product_type") or cat.get("vid") or ost.get("product_type") or "").strip()
     try:
         lsp = float(cat.get("lsp") or ost.get("lsp") or 0.0)
     except Exception:
         lsp = 0.0
-    return pname, art, dept, lsp
+    return pname, art, dept, ptype, lsp
 
 
 def compute_sverka_lsp_totals(
@@ -120,11 +159,13 @@ def compute_net_lsp_discrepancies(
     catalog_by_bc: Dict[str, dict],
     ostatka_map: Dict[str, dict],
 ) -> dict:
-    """Строгий алгоритм взаимозачёта Авто-Пересорта (инвертированный индекс O(N)).
+    """Строгий алгоритм взаимозачёта Авто-Пересорта v2 (инвертированный индекс O(N)).
 
-    Пары пересорта взаимно закрываются и НЕ попадают в итоговый список.
-    В результате остаются только чистые незакрытые расхождения (недостачи и излишки),
-    отсортированные по убыванию |Сумма ЛСП|.
+    Защита от ложных пар:
+      - Разные отделы или разные виды товара (Вид товара) -> ВЕТО
+      - Товар с ценой не закрывается товаром без цены; разница ЛСП > 2% -> ВЕТО
+      - Последовательные артикулы 1С (F20330..., 8447...) не дают ложный префиксный бонус
+      - Общие слова категории (зубная паста, шампунь, гель) не закрывают разные бренды
     """
     shortages: List[dict] = []
     surpluses: List[dict] = []
@@ -132,7 +173,7 @@ def compute_net_lsp_discrepancies(
     for bc, b_qty, s_qty, diff, name in rows_diff:
         if abs(diff) < 1e-9:
             continue
-        pname, art, dept, lsp = _lookup_item_meta(bc, catalog_by_bc, ostatka_map, name)
+        pname, art, dept, ptype, lsp = _lookup_item_meta(bc, catalog_by_bc, ostatka_map, name)
         is_unknown = (not pname) or pname.lower().startswith("неизвестный товар")
         rec = {
             "barcode": bc,
@@ -142,6 +183,7 @@ def compute_net_lsp_discrepancies(
             "name": pname or "Неизвестный товар",
             "article": art,
             "department": dept,
+            "product_type": ptype,
             "lsp": lsp,
             "is_unknown": is_unknown,
         }
@@ -152,13 +194,18 @@ def compute_net_lsp_discrepancies(
 
     def _prep(item: dict):
         toks = _name_tokens_local(item["name"])
+        spec_set = {t for t in toks if t not in _GENERIC_TYPE_TOKENS}
         art = re.sub(r"\s+", "", item["article"].upper())
+        art_mod = _model_art_prefix(art)
         return (
             float(item["lsp"] or 0.0),
             item["department"].lower(),
+            item["product_type"].lower(),
             art,
+            art_mod,
             toks,
             set(toks),
+            spec_set,
             " ".join(toks),
             bool(item["is_unknown"]),
         )
@@ -166,19 +213,22 @@ def compute_net_lsp_discrepancies(
     sh_meta = [_prep(x) for x in shortages]
     su_meta = [_prep(x) for x in surpluses]
 
-    # Инвертированный индекс по словам названия и 6-символьному префиксу артикула
+    # Инвертированный индекс: по словам, по точному артикулу и по модельному префиксу одежды
     tok_to_su: Dict[str, List[int]] = {}
-    art_to_su: Dict[str, List[int]] = {}
-    for ui, (_lsp, _dept, art, _toks, tset, _joined, is_unk) in enumerate(su_meta):
+    art_exact_to_su: Dict[str, List[int]] = {}
+    art_mod_to_su: Dict[str, List[int]] = {}
+    for ui, (_lsp, _dept, _pt, art, art_mod, _toks, tset, _spec, _joined, is_unk) in enumerate(su_meta):
         if is_unk:
             continue
         for tk in tset:
             tok_to_su.setdefault(tk, []).append(ui)
-        if len(art) >= 6:
-            art_to_su.setdefault(art[:6], []).append(ui)
+        if len(art) >= 4:
+            art_exact_to_su.setdefault(art, []).append(ui)
+        if art_mod:
+            art_mod_to_su.setdefault(art_mod, []).append(ui)
 
     candidates: List[tuple] = []
-    for si, (lsp_a, dept_a, art_a, toks_a, tset_a, joined_a, is_unk_a) in enumerate(sh_meta):
+    for si, (lsp_a, dept_a, pt_a, art_a, art_mod_a, toks_a, tset_a, spec_a, joined_a, is_unk_a) in enumerate(sh_meta):
         if is_unk_a:
             continue
         cand_uis: set = set()
@@ -186,22 +236,30 @@ def compute_net_lsp_discrepancies(
             hit = tok_to_su.get(tk)
             if hit and len(hit) <= 80:
                 cand_uis.update(hit)
-        if len(art_a) >= 6:
-            hit_a = art_to_su.get(art_a[:6])
-            if hit_a and len(hit_a) <= 120:
-                cand_uis.update(hit_a)
+        if len(art_a) >= 4:
+            hit_e = art_exact_to_su.get(art_a)
+            if hit_e:
+                cand_uis.update(hit_e)
+        if art_mod_a:
+            hit_m = art_mod_to_su.get(art_mod_a)
+            if hit_m and len(hit_m) <= 60:
+                cand_uis.update(hit_m)
         if not cand_uis:
             continue
 
         sh = shortages[si]
         for ui in cand_uis:
-            lsp_b, dept_b, art_b, toks_b, tset_b, joined_b, is_unk_b = su_meta[ui]
+            lsp_b, dept_b, pt_b, art_b, art_mod_b, toks_b, tset_b, spec_b, joined_b, is_unk_b = su_meta[ui]
             if is_unk_b:
                 continue
+
             # Вето №1: разные отделы
             if dept_a and dept_b and dept_a != dept_b:
                 continue
-            # Вето №2: разница цены ЛСП > 2%
+
+            # Вето №2: строгий контроль ЛСП (цена vs без цены -> запрет; разница > 2% -> запрет)
+            if (lsp_a > 0) != (lsp_b > 0):
+                continue
             price_bonus = 0.0
             if lsp_a > 0 and lsp_b > 0:
                 rel = abs(lsp_a - lsp_b) / max(lsp_a, lsp_b)
@@ -209,31 +267,50 @@ def compute_net_lsp_discrepancies(
                     continue
                 price_bonus = 0.22 if rel <= 0.001 else 0.14
 
-            art_score = 0.0
-            if len(art_a) >= 6 and len(art_b) >= 6 and art_a[:6] == art_b[:6]:
-                pref_len = 6
-                for ch1, ch2 in zip(art_a[6:], art_b[6:]):
-                    if ch1 == ch2:
-                        pref_len += 1
-                    else:
-                        break
-                art_score = min(0.95, 0.55 + 0.40 * (pref_len / max(len(art_a), len(art_b))))
+            exact_art_match = bool(len(art_a) >= 4 and art_a == art_b)
+
+            # Вето №3: разные Виды товара (если известны из каталога и артикулы разные)
+            if not exact_art_match and pt_a and pt_b and pt_a != pt_b:
+                continue
 
             inter = tset_a & tset_b
-            if not inter and art_score < 0.65:
+            spec_inter = spec_a & spec_b
+
+            # Вето №4: защита от разных брендов (если у обоих товаров есть отличительные/брендовые слова,
+            # они обязаны пересекаться хотя бы по 1 отличительному слову — общие «зубная паста» не считаются)
+            if not exact_art_match and spec_a and spec_b and not spec_inter:
+                continue
+
+            art_score = 0.0
+            if exact_art_match:
+                art_score = 0.96
+            elif art_mod_a and art_mod_a == art_mod_b and inter:
+                # Структурированный модельный артикул (например, C00027BK001 <-> C00027DB001) + общее слово в названии
+                art_score = 0.88
+
+            if not inter and art_score < 0.85:
                 continue
 
             min_score = 0.68 if (lsp_a > 0 and lsp_b > 0) else 0.75
 
             if toks_a and toks_b:
                 jaccard = len(inter) / max(1, len(tset_a | tset_b))
+                # Бонус за совпадение начала названия даём только если среди совпавших слов
+                # есть отличительное (брендовое) слово или оба названия состоят из общих слов
                 lead_match = 0
+                lead_has_spec = False
                 for w1, w2 in zip(toks_a[:3], toks_b[:3]):
                     if w1 == w2:
                         lead_match += 1
+                        if w1 not in _GENERIC_TYPE_TOKENS:
+                            lead_has_spec = True
                     else:
                         break
-                lead_bonus = 0.18 if lead_match >= 2 else (0.10 if lead_match == 1 else 0.0)
+                if lead_has_spec or (not spec_a and not spec_b) or len(spec_inter) >= 1:
+                    lead_bonus = 0.18 if lead_match >= 2 else (0.10 if lead_match == 1 else 0.0)
+                else:
+                    lead_bonus = 0.0
+
                 base_part = 0.45 * jaccard + lead_bonus + price_bonus
                 if base_part + 0.35 < min_score and art_score < min_score:
                     continue
@@ -254,7 +331,6 @@ def compute_net_lsp_discrepancies(
                 unit_lsp = lsp_a or lsp_b
                 candidates.append((score, comp_qty * max(unit_lsp, 1.0), si, ui))
 
-    # Сортируем кандидатов от самых точных и крупных по сумме
     candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
 
     rem_sh = [abs(x["orig_diff"]) for x in shortages]
@@ -264,8 +340,9 @@ def compute_net_lsp_discrepancies(
     closed_pairs = 0
     closed_qty_total = 0.0
     closed_lsp_total = 0.0
+    closed_pairs_list: List[dict] = []
 
-    for _score, _w, si, ui in candidates:
+    for score_val, _w, si, ui in candidates:
         if rem_sh[si] <= 1e-9 or rem_su[ui] <= 1e-9:
             continue
         comp = min(rem_sh[si], rem_su[ui])
@@ -275,8 +352,21 @@ def compute_net_lsp_discrepancies(
         closed_su[ui] = round(closed_su[ui] + comp, 4)
         closed_pairs += 1
         closed_qty_total += comp
-        unit_lsp = shortages[si]["lsp"] or surpluses[ui]["lsp"]
+        sh_it = shortages[si]
+        su_it = surpluses[ui]
+        unit_lsp = sh_it["lsp"] or su_it["lsp"]
         closed_lsp_total += comp * unit_lsp
+        closed_pairs_list.append({
+            "score_pct": int(round(score_val * 100)),
+            "short_bc": sh_it["barcode"],
+            "short_name": sh_it["name"],
+            "short_lsp": sh_it["lsp"],
+            "surp_bc": su_it["barcode"],
+            "surp_name": su_it["name"],
+            "surp_lsp": su_it["lsp"],
+            "comp_qty": comp,
+            "comp_lsp": round(comp * unit_lsp, 2),
+        })
 
     net_rows: List[dict] = []
     short_lsp_sum = 0.0
@@ -322,12 +412,13 @@ def compute_net_lsp_discrepancies(
             "name": item["name"],
         })
 
-    # Сортировка от самых крупных расхождений по сумме ЛСП к меньшим
     net_rows.sort(key=lambda r: (abs(r["net_lsp"]), abs(r["net_diff"])), reverse=True)
+    zero_lsp_cnt = sum(1 for r in net_rows if float(r.get("unit_lsp") or 0.0) <= 0.0)
 
     return {
         "rows": net_rows,
         "closed_pairs": closed_pairs,
+        "closed_pairs_list": closed_pairs_list,
         "closed_qty": round(closed_qty_total, 4),
         "closed_lsp": round(closed_lsp_total, 2),
         "short_cnt": short_cnt,
@@ -335,6 +426,7 @@ def compute_net_lsp_discrepancies(
         "short_lsp": round(short_lsp_sum, 2),
         "surp_lsp": round(surp_lsp_sum, 2),
         "net_lsp": round(short_lsp_sum + surp_lsp_sum, 2),
+        "zero_lsp_cnt": zero_lsp_cnt,
     }
 
 
@@ -473,7 +565,7 @@ def _parse_sverka_xlsx_rows(xlsx_bytes: bytes) -> Tuple[List[tuple], List[tuple]
                     continue
                 if not r or len(r) < 4:
                     continue
-                bc = str(r[0] or "").strip()
+                bc = control_engine.clean_barcode(r[0])
                 if not bc:
                     continue
                 try:
@@ -695,10 +787,12 @@ class Lookup1CMixin:
         self.btn_lsp_flt_all = QPushButton("Все")
         self.btn_lsp_flt_short = QPushButton("🔴 Недостачи")
         self.btn_lsp_flt_surp = QPushButton("🔵 Излишки")
+        self.btn_lsp_flt_closed = QPushButton("🔀 Закрыто (0)")
         for mode_key, btn_f in (
             ("all", self.btn_lsp_flt_all),
             ("short", self.btn_lsp_flt_short),
             ("surp", self.btn_lsp_flt_surp),
+            ("closed", self.btn_lsp_flt_closed),
         ):
             btn_f.setCheckable(True)
             btn_f.setFixedHeight(24)
@@ -709,6 +803,7 @@ class Lookup1CMixin:
         lsp_hdr_lay.addWidget(self.btn_lsp_flt_all)
         lsp_hdr_lay.addWidget(self.btn_lsp_flt_short)
         lsp_hdr_lay.addWidget(self.btn_lsp_flt_surp)
+        lsp_hdr_lay.addWidget(self.btn_lsp_flt_closed)
         lsp_lay.addWidget(lsp_hdr_bar)
 
         self.tbl_sverka_lsp = QTableWidget(0, 6)
@@ -843,6 +938,7 @@ class Lookup1CMixin:
             ("all", self.btn_lsp_flt_all),
             ("short", self.btn_lsp_flt_short),
             ("surp", self.btn_lsp_flt_surp),
+            ("closed", self.btn_lsp_flt_closed),
         ):
             is_act = (mode_key == self._sverka_lsp_filter_mode)
             btn_f.setChecked(is_act)
@@ -1179,14 +1275,17 @@ class Lookup1CMixin:
             self._apply_lsp_filter_btn_styles()
 
             closed_pairs = int(res.get("closed_pairs") or 0)
+            zero_lsp_cnt = int(res.get("zero_lsp_cnt") or 0)
             short_lsp_txt = _fmt_lsp_money(res.get("short_lsp", 0.0), signed=True)
             surp_lsp_txt = _fmt_lsp_money(res.get("surp_lsp", 0.0), signed=True)
             net_lsp_txt = _fmt_lsp_money(res.get("net_lsp", 0.0), signed=True)
+            zero_note = f"  •  ⚠ без цены ЛСП: {zero_lsp_cnt}" if zero_lsp_cnt > 0 else ""
 
             self.lbl_lsp_summary.setText(
                 f"Чистых позиций: {len(self._sverka_lsp_rows)} (скрыто пересортом: {closed_pairs} пар)  •  "
-                f"🔴 Недостача: {short_lsp_txt}  •  🔵 Излишек: {surp_lsp_txt}  •  Итого: {net_lsp_txt}"
+                f"🔴 Недостача: {short_lsp_txt}  •  🔵 Излишек: {surp_lsp_txt}  •  Итого: {net_lsp_txt}{zero_note}"
             )
+            self.btn_lsp_flt_closed.setText(f"🔀 Закрыто ({closed_pairs})")
             self.btn_sheet_lsp.setText(f"💰 Разбор ЛСП ({len(self._sverka_lsp_rows)})")
             self.btn_sheet_lsp.setVisible(True)
             self._render_lsp_breakdown_table()
@@ -1203,6 +1302,67 @@ class Lookup1CMixin:
     def _render_lsp_breakdown_table(self) -> None:
         q = self.inp_sverka_filter.text().strip().lower()
         mode = self._sverka_lsp_filter_mode
+        tbl = self.tbl_sverka_lsp
+        lh = tbl.horizontalHeader()
+
+        if mode == "closed":
+            pairs = list(self._sverka_lsp_summary.get("closed_pairs_list") or [])
+            if q:
+                pairs = [
+                    p for p in pairs
+                    if q in f"{p['short_bc']} {p['short_name']} {p['surp_bc']} {p['surp_name']}".lower()
+                ]
+            tbl.setUpdatesEnabled(False)
+            try:
+                tbl.setColumnCount(7)
+                tbl.setHorizontalHeaderLabels([
+                    "Совп.", "Недостача (−)", "ЛСП (−)", "Излишек (+)", "ЛСП (+)", "Закрыто шт", "Сумма ЛСП"
+                ])
+                lh.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+                lh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+                lh.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+                tbl.setColumnWidth(0, 62)
+                tbl.setColumnWidth(2, 92)
+                tbl.setColumnWidth(4, 92)
+                tbl.setColumnWidth(5, 86)
+                tbl.setColumnWidth(6, 118)
+
+                tbl.setRowCount(len(pairs))
+                blu_fg = QColor("#005A9E")
+                grn_fg = QColor("#15803D")
+                bold_f = QFont()
+                bold_f.setBold(True)
+                for r_i, p in enumerate(pairs):
+                    vals = (
+                        f"{p['score_pct']}%",
+                        f"{p['short_name']} [{p['short_bc']}]",
+                        _fmt_lsp_money(p["short_lsp"]),
+                        f"{p['surp_name']} [{p['surp_bc']}]",
+                        _fmt_lsp_money(p["surp_lsp"]),
+                        fmt_qty(p["comp_qty"]),
+                        _fmt_lsp_money(p["comp_lsp"]),
+                    )
+                    for c_i, v in enumerate(vals):
+                        it_c = QTableWidgetItem(v)
+                        if c_i in (0, 5):
+                            it_c.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                        elif c_i in (2, 4, 6):
+                            it_c.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                        if c_i == 0:
+                            it_c.setForeground(blu_fg)
+                            it_c.setFont(bold_f)
+                        elif c_i == 6:
+                            it_c.setForeground(grn_fg)
+                            it_c.setFont(bold_f)
+                        tbl.setItem(r_i, c_i, it_c)
+            finally:
+                tbl.setUpdatesEnabled(True)
+            return
+
         rows = []
         for r in self._sverka_lsp_rows:
             if mode == "short" and r["net_diff"] >= 0:
@@ -1213,9 +1373,24 @@ class Lookup1CMixin:
                 continue
             rows.append(r)
 
-        tbl = self.tbl_sverka_lsp
         tbl.setUpdatesEnabled(False)
         try:
+            if tbl.columnCount() != 6:
+                tbl.setColumnCount(6)
+                tbl.setHorizontalHeaderLabels(
+                    ["Штрихкод", "База", "Подсчёт", "Разница", "Сумма ЛСП", "Наименование"]
+                )
+                lh.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+                lh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+                tbl.setColumnWidth(0, 140)
+                tbl.setColumnWidth(1, 76)
+                tbl.setColumnWidth(2, 76)
+                tbl.setColumnWidth(3, 82)
+                tbl.setColumnWidth(4, 128)
             tbl.setRowCount(len(rows))
             red_bg = QColor("#FEE2E2")
             red_fg = QColor("#B91C1C")
@@ -1274,6 +1449,8 @@ class Lookup1CMixin:
 
     def _on_lsp_row_double_clicked(self, row: int, _col: int) -> None:
         """Двойной клик в 4-й вкладке «Разбор ЛСП» открывает 3-ю вкладку локаций штрихкода."""
+        if self._sverka_lsp_filter_mode == "closed":
+            return
         tbl = self.tbl_sverka_lsp
         if not self._current_branch or row < 0 or row >= tbl.rowCount():
             return
