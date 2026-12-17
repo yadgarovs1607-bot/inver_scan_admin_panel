@@ -27,7 +27,7 @@ def fmt_money(val: float) -> str:
 
 def fmt_ago(sec: int) -> str:
     if sec < 0 or sec >= 9000:
-        return "—"
+        return "-"
     if sec < 60:
         return f"{sec} с назад"
     mins = sec // 60
@@ -46,9 +46,7 @@ def make_profile_icon(color_hex: str = "#991B1B") -> QIcon:
     col = QColor(color_hex)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(col)
-    # Head
     p.drawEllipse(QRectF(7.0, 2.5, 8.0, 8.0))
-    # Shoulders
     p.drawPie(QRectF(3.0, 11.5, 16.0, 13.0), 0 * 16, 180 * 16)
     p.end()
     return QIcon(pm)

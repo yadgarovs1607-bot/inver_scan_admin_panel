@@ -430,6 +430,222 @@ def compute_net_lsp_discrepancies(
     }
 
 
+def build_sverka_export_xlsx(base_xlsx_bytes: bytes, lsp_res: dict) -> bytes:
+    """Добавляет в готовый Excel сверки листы «Разбор_ЛСП» (чистые расхождения без пересорта)
+    и «Пересорт_Закрыто» (взаимозачтённые пары), сохраняя исходные листы сверки без изменений."""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.load_workbook(io.BytesIO(base_xlsx_bytes))
+    try:
+        # Удаляем старые листы разбора, если они уже присутствовали
+        for old_name in ("Разбор_ЛСП", "Пересорт_Закрыто"):
+            if old_name in wb.sheetnames:
+                del wb[old_name]
+
+        thin = Side(style="thin", color="CBD5E1")
+        border_all = Border(left=thin, right=thin, top=thin, bottom=thin)
+        hdr_fill = PatternFill("solid", fgColor="1E3A5F")
+        hdr_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        tot_fill = PatternFill("solid", fgColor="F1F5F9")
+        tot_font = Font(name="Calibri", size=10, bold=True, color="0F172A")
+        red_fill = PatternFill("solid", fgColor="FEE2E2")
+        red_font = Font(name="Calibri", size=10, bold=True, color="B91C1C")
+        blu_fill = PatternFill("solid", fgColor="DBEAFE")
+        blu_font = Font(name="Calibri", size=10, bold=True, color="005A9E")
+        grn_font = Font(name="Calibri", size=10, bold=True, color="15803D")
+        reg_font = Font(name="Calibri", size=10, color="0F172A")
+
+        # ------------------------------------------------------------------
+        # Лист 3: Разбор_ЛСП (чистые расхождения после авто-пересорта)
+        # ------------------------------------------------------------------
+        ws_lsp = wb.create_sheet(title="Разбор_ЛСП")
+        headers_lsp = [
+            "Штрихкод",
+            "База",
+            "Подсчёт",
+            "Разница",
+            "Цена ЛСП",
+            "Сумма ЛСП",
+            "Закрыто пересортом",
+            "Наименование",
+        ]
+        ws_lsp.append(headers_lsp)
+        ws_lsp.row_dimensions[1].height = 24
+        for col_i in range(1, len(headers_lsp) + 1):
+            c = ws_lsp.cell(row=1, column=col_i)
+            c.fill = hdr_fill
+            c.font = hdr_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            c.border = border_all
+
+        net_rows = list((lsp_res or {}).get("rows") or [])
+        for r_idx, it in enumerate(net_rows, start=2):
+            net_diff = float(it.get("net_diff") or 0.0)
+            unit_lsp = float(it.get("unit_lsp") or 0.0)
+            net_lsp = float(it.get("net_lsp") or 0.0)
+            closed_qty = float(it.get("closed_qty") or 0.0)
+
+            vals = (
+                str(it.get("barcode") or ""),
+                float(it.get("b_qty") or 0.0),
+                float(it.get("s_qty") or 0.0),
+                net_diff,
+                unit_lsp,
+                net_lsp,
+                closed_qty if closed_qty > 1e-9 else 0.0,
+                str(it.get("name") or ""),
+            )
+            for col_i, val in enumerate(vals, start=1):
+                cell = ws_lsp.cell(row=r_idx, column=col_i, value=val)
+                cell.font = reg_font
+                cell.border = border_all
+                if col_i == 1:
+                    cell.number_format = "@"
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                elif col_i in (2, 3, 7):
+                    cell.number_format = "#,##0.###"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif col_i == 4:
+                    cell.number_format = "+#,##0.###;-#,##0.###;0"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif col_i == 5:
+                    cell.number_format = "#,##0"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif col_i == 6:
+                    cell.number_format = "+#,##0;-#,##0;0"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+
+                if col_i in (4, 6):
+                    if net_diff < -1e-9:
+                        cell.fill = red_fill
+                        cell.font = red_font
+                    elif net_diff > 1e-9:
+                        cell.fill = blu_fill
+                        cell.font = blu_font
+
+        # Строка ИТОГО для Разбор_ЛСП
+        tot_r = len(net_rows) + 2
+        ws_lsp.cell(row=tot_r, column=1, value="ИТОГО").font = tot_font
+        if net_rows:
+            ws_lsp.cell(row=tot_r, column=2, value=f"=SUM(B2:B{tot_r - 1})").number_format = "#,##0.###"
+            ws_lsp.cell(row=tot_r, column=3, value=f"=SUM(C2:C{tot_r - 1})").number_format = "#,##0.###"
+            ws_lsp.cell(row=tot_r, column=4, value=f"=SUM(D2:D{tot_r - 1})").number_format = "+#,##0.###;-#,##0.###;0"
+            ws_lsp.cell(row=tot_r, column=6, value=f"=SUM(F2:F{tot_r - 1})").number_format = "+#,##0;-#,##0;0"
+            ws_lsp.cell(row=tot_r, column=7, value=f"=SUM(G2:G{tot_r - 1})").number_format = "#,##0.###"
+        else:
+            ws_lsp.cell(row=tot_r, column=6, value=0).number_format = "#,##0"
+        closed_pairs_cnt = int((lsp_res or {}).get("closed_pairs") or 0)
+        ws_lsp.cell(
+            row=tot_r,
+            column=8,
+            value=f"Чистых позиций: {len(net_rows)} • Скрыто пересортом: {closed_pairs_cnt} пар",
+        )
+        for col_i in range(1, len(headers_lsp) + 1):
+            c = ws_lsp.cell(row=tot_r, column=col_i)
+            c.fill = tot_fill
+            c.font = tot_font
+            c.border = border_all
+            if col_i in (2, 3, 4, 5, 6, 7):
+                c.alignment = Alignment(horizontal="right", vertical="center")
+        ws_lsp.freeze_panes = "A2"
+        ws_lsp.auto_filter.ref = f"A1:{get_column_letter(len(headers_lsp))}{max(1, len(net_rows) + 1)}"
+        for col_i, width in enumerate((18, 11, 11, 12, 13, 16, 18, 52), start=1):
+            ws_lsp.column_dimensions[get_column_letter(col_i)].width = width
+
+        # ------------------------------------------------------------------
+        # Лист 4: Пересорт_Закрыто (все взаимозачтённые пары для прозрачности)
+        # ------------------------------------------------------------------
+        ws_pr = wb.create_sheet(title="Пересорт_Закрыто")
+        headers_pr = [
+            "Совп. %",
+            "Штрихкод (−)",
+            "Недостача (−)",
+            "ЛСП (−)",
+            "Штрихкод (+)",
+            "Излишек (+)",
+            "ЛСП (+)",
+            "Закрыто шт",
+            "Сумма ЛСП",
+        ]
+        ws_pr.append(headers_pr)
+        ws_pr.row_dimensions[1].height = 24
+        for col_i in range(1, len(headers_pr) + 1):
+            c = ws_pr.cell(row=1, column=col_i)
+            c.fill = hdr_fill
+            c.font = hdr_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            c.border = border_all
+
+        pairs = list((lsp_res or {}).get("closed_pairs_list") or [])
+        for r_idx, p in enumerate(pairs, start=2):
+            vals = (
+                int(p.get("score_pct") or 0),
+                str(p.get("short_bc") or ""),
+                str(p.get("short_name") or ""),
+                float(p.get("short_lsp") or 0.0),
+                str(p.get("surp_bc") or ""),
+                str(p.get("surp_name") or ""),
+                float(p.get("surp_lsp") or 0.0),
+                float(p.get("comp_qty") or 0.0),
+                float(p.get("comp_lsp") or 0.0),
+            )
+            for col_i, val in enumerate(vals, start=1):
+                cell = ws_pr.cell(row=r_idx, column=col_i, value=val)
+                cell.font = reg_font
+                cell.border = border_all
+                if col_i == 1:
+                    cell.number_format = '0"%"'
+                    cell.font = blu_font
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                elif col_i in (2, 5):
+                    cell.number_format = "@"
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                elif col_i in (4, 7):
+                    cell.number_format = "#,##0"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif col_i == 8:
+                    cell.number_format = "#,##0.###"
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                elif col_i == 9:
+                    cell.number_format = "#,##0"
+                    cell.font = grn_font
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+
+        tot_p = len(pairs) + 2
+        ws_pr.cell(row=tot_p, column=1, value="ИТОГО")
+        ws_pr.cell(row=tot_p, column=3, value=f"Закрыто пар пересорта: {len(pairs)}")
+        if pairs:
+            ws_pr.cell(row=tot_p, column=8, value=f"=SUM(H2:H{tot_p - 1})").number_format = "#,##0.###"
+            ws_pr.cell(row=tot_p, column=9, value=f"=SUM(I2:I{tot_p - 1})").number_format = "#,##0"
+        else:
+            ws_pr.cell(row=tot_p, column=8, value=0)
+            ws_pr.cell(row=tot_p, column=9, value=0)
+        for col_i in range(1, len(headers_pr) + 1):
+            c = ws_pr.cell(row=tot_p, column=col_i)
+            c.fill = tot_fill
+            c.font = tot_font
+            c.border = border_all
+            if col_i == 8:
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            elif col_i == 9:
+                c.alignment = Alignment(horizontal="right", vertical="center")
+        ws_pr.freeze_panes = "A2"
+        ws_pr.auto_filter.ref = f"A1:{get_column_letter(len(headers_pr))}{max(1, len(pairs) + 1)}"
+        for col_i, width in enumerate((10, 17, 42, 12, 17, 42, 12, 13, 15), start=1):
+            ws_pr.column_dimensions[get_column_letter(col_i)].width = width
+
+        out = io.BytesIO()
+        wb.save(out)
+        return out.getvalue()
+    finally:
+        wb.close()
+
+
 class _OneCSpinnerWidget(QWidget):
     """Классический жёлтый сегментный спиннер в стиле 1С («Отчет формируется...»)."""
 
@@ -700,9 +916,15 @@ class Lookup1CMixin:
             "color: #475569; font-size: 8.5pt; font-weight: 600; border: none; background: transparent;"
         )
 
-        # Кликабельная кнопка-бейдж общей суммы ЛСП («Фишка v1.1.0»)
+        self.lbl_sverka_lsp_sep = QLabel("•")
+        self.lbl_sverka_lsp_sep.setStyleSheet(
+            "color: #94A3B8; font-size: 9pt; font-weight: 700; border: none; background: transparent;"
+        )
+        self.lbl_sverka_lsp_sep.setVisible(False)
+
+        # Кликабельная ссылка общей суммы ЛСП рядом с «Излишков» (без фона кнопки)
         self.btn_sverka_lsp = QPushButton("")
-        self.btn_sverka_lsp.setFixedHeight(28)
+        self.btn_sverka_lsp.setFlat(True)
         self.btn_sverka_lsp.setVisible(False)
         self.btn_sverka_lsp.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sverka_lsp.clicked.connect(self._on_open_lsp_breakdown)
@@ -716,8 +938,10 @@ class Lookup1CMixin:
         self.btn_export_sverka_xlsx.clicked.connect(self._on_export_sverka_excel)
 
         tb_lay.addWidget(self.inp_sverka_filter)
-        tb_lay.addWidget(self.lbl_sverka_stats, 1)
+        tb_lay.addWidget(self.lbl_sverka_stats)
+        tb_lay.addWidget(self.lbl_sverka_lsp_sep)
         tb_lay.addWidget(self.btn_sverka_lsp)
+        tb_lay.addStretch(1)
         tb_lay.addWidget(self.btn_export_sverka_xlsx)
         host_lay.addWidget(tb_bar)
 
@@ -955,37 +1179,35 @@ class Lookup1CMixin:
         self._apply_sheet_tab_styles()
 
     def _update_header_lsp_badge(self) -> None:
-        """Обновляет кнопку общей суммы ЛСП в шапке таблицы (Danger при минусе, Primary при плюсе)."""
+        """Обновляет кликабельную ссылку общей суммы ЛСП рядом со статистикой сверки."""
         diff_lsp = self._sverka_net_lsp
         baza_txt = _fmt_lsp_money(self._sverka_baza_lsp, signed=False)
         fact_txt = _fmt_lsp_money(self._sverka_fact_lsp, signed=False)
         diff_txt = _fmt_lsp_money(diff_lsp, signed=True)
 
-        self.btn_sverka_lsp.setText(f"💰 ЛСП: {diff_txt}")
+        self.btn_sverka_lsp.setText(f"ЛСП: {diff_txt}")
         self.btn_sverka_lsp.setToolTip(
             f"База 1С: {baza_txt} сум\n"
             f"Подсчёт: {fact_txt} сум\n"
-            f"Разница (Подсчёт − База): {diff_txt} сум\n\n"
-            f"Нажмите, чтобы разложить по товарам (с автоматическим вычетом пересорта)"
+            f"Разница (Подсчёт - База): {diff_txt} сум\n\n"
+            f"Нажмите, чтобы открыть Разбор ЛСП (без пересорта)"
         )
         if diff_lsp < -0.5:
-            self.btn_sverka_lsp.setStyleSheet(
-                "QPushButton { background: #B91C1C; color: #FFFFFF; border: 1px solid #991B1B; "
-                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
-                "QPushButton:hover { background: #DC2626; }"
-            )
+            fg, hov = "#B91C1C", "#DC2626"
         elif diff_lsp > 0.5:
-            self.btn_sverka_lsp.setStyleSheet(
-                "QPushButton { background: #005A9E; color: #FFFFFF; border: 1px solid #004578; "
-                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
-                "QPushButton:hover { background: #006CBE; }"
-            )
+            fg, hov = "#005A9E", "#0078D7"
         else:
-            self.btn_sverka_lsp.setStyleSheet(
-                "QPushButton { background: #107C41; color: #FFFFFF; border: 1px solid #0B5A2E; "
-                "border-radius: 2px; padding: 3px 11px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
-                "QPushButton:hover { background: #14944E; }"
-            )
+            fg, hov = "#107C41", "#16A34A"
+
+        self.btn_sverka_lsp.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {fg}; border: none; "
+            f"padding: 0 2px; min-height: 0; font-size: 10.5pt; font-weight: 800; "
+            f"text-decoration: underline; }}"
+            f"QPushButton:hover {{ color: {hov}; background: transparent; border: none; }}"
+            f"QPushButton:pressed {{ color: {fg}; background: transparent; border: none; }}"
+            f"QPushButton:disabled {{ color: #94A3B8; background: transparent; border: none; }}"
+        )
+        self.lbl_sverka_lsp_sep.setVisible(True)
         self.btn_sverka_lsp.setVisible(True)
 
     # =========================================================================
@@ -1060,6 +1282,7 @@ class Lookup1CMixin:
         self.btn_run_sverka.setEnabled(False)
         self.btn_run_sverka.setText("⏳ Сверка...")
         self.btn_export_sverka_xlsx.setEnabled(False)
+        self.lbl_sverka_lsp_sep.setVisible(False)
         self.btn_sverka_lsp.setVisible(False)
         self.btn_sheet_lsp.setVisible(False)
         self._sverka_lsp_rows = []
@@ -1492,15 +1715,44 @@ class Lookup1CMixin:
         )
         if not save_path:
             return
-        try:
-            Path(save_path).write_bytes(self._sverka_xlsx_bytes)
+        if not save_path.lower().endswith(".xlsx"):
+            save_path += ".xlsx"
+
+        base_bytes = self._sverka_xlsx_bytes
+        existing_lsp = dict(self._sverka_lsp_summary) if self._sverka_lsp_summary else None
+        rows_diff_snap = list(self._sverka_rows_diff)
+        cat_snap = dict(getattr(self, "_catalog_by_bc", None) or {})
+        ost_snap = dict(getattr(self, "_ostatka_map", None) or {})
+
+        self.btn_export_sverka_xlsx.setEnabled(False)
+        self._sverka_overlay.show_message("Экспорт в Excel (с Разбором ЛСП)...")
+
+        def _work():
+            lsp_res = existing_lsp
+            if lsp_res is None:
+                lsp_res = compute_net_lsp_discrepancies(rows_diff_snap, cat_snap, ost_snap)
+            out_bytes = build_sverka_export_xlsx(base_bytes, lsp_res)
+            Path(save_path).write_bytes(out_bytes)
+            return lsp_res
+
+        def _ok(lsp_res: dict) -> None:
+            self.btn_export_sverka_xlsx.setEnabled(True)
+            self._sverka_overlay.hide_overlay()
+            if self._current_branch == br and not self._sverka_lsp_summary and lsp_res:
+                self._sverka_lsp_rows = lsp_res.get("rows") or []
+                self._sverka_lsp_summary = lsp_res
             QMessageBox.information(
                 self,
                 "Файл сохранён",
-                f"✅ Файл сверки 1С для филиала {br} сохранён:\n{save_path}",
+                f"✅ Файл сверки 1С для филиала {br} сохранён (включая «Разбор_ЛСП» и «Пересорт_Закрыто»):\n{save_path}",
             )
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка сохранения", str(exc))
+
+        def _err(e: str) -> None:
+            self.btn_export_sverka_xlsx.setEnabled(True)
+            self._sverka_overlay.hide_overlay()
+            QMessageBox.critical(self, "Ошибка сохранения", str(e))
+
+        self._start_worker(_work, _ok, _err)
 
     # =========================================================================
     # Шаг 5: Двойной клик по штрихкоду -> 3-я вкладка «Детали: <штрихкод>»
@@ -1603,6 +1855,8 @@ class Lookup1CMixin:
         self._sverka_filename = ""
         if hasattr(self, "sverka_banner"):
             self.sverka_banner.setVisible(False)
+        if hasattr(self, "lbl_sverka_lsp_sep"):
+            self.lbl_sverka_lsp_sep.setVisible(False)
         if hasattr(self, "btn_sverka_lsp"):
             self.btn_sverka_lsp.setVisible(False)
         if hasattr(self, "btn_export_sverka_xlsx"):
