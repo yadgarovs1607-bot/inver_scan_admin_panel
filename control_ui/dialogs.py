@@ -349,30 +349,4 @@ class PinDialog(QDialog):
         return self.inp_pin.text().strip()
 
 
-class AboutDialog(QDialog):
-    """Окно информации о программе InverScan Control."""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("О программе — InverScan Control")
-        self.setFixedWidth(400)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 16)
-        lay.setSpacing(10)
-
-        lbl_t = QLabel(f"InverScan Control  v{APP_VERSION}")
-        lbl_t.setStyleSheet("font-size: 12.5pt; font-weight: 800; color: #B91C1C;")
-        lbl_s = QLabel("Панель управления филиалом и живого контроля инвентаризации")
-        lbl_s.setWordWrap(True)
-        lbl_a = QLabel("Автор: Джураев Сардор  •  © 2026")
-        lbl_a.setStyleSheet("font-size: 8pt; color: #6B7280;")
-
-        btn_ok = QPushButton("Закрыть")
-        btn_ok.setObjectName("DangerPrimary")
-        btn_ok.clicked.connect(self.accept)
-
-        lay.addWidget(lbl_t)
-        lay.addWidget(lbl_s)
-        lay.addSpacing(4)
-        lay.addWidget(lbl_a)
-        lay.addWidget(btn_ok, alignment=Qt.AlignmentFlag.AlignRight)
+from control_ui.about_dialog import AboutDialog  # noqa: F401
