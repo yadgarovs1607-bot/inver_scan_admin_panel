@@ -50,9 +50,7 @@ class PeresortTabMixin:
         self.inp_peresort_search.setPlaceholderText("Фильтр по названию, штрихкоду, артикулу...")
         self.inp_peresort_search.textChanged.connect(self._render_peresort_table)
 
-        self.btn_peresort_refresh = QPushButton(" Обновить")
-        self.btn_peresort_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_peresort_refresh.clicked.connect(self._refresh_peresort_tab)
+
 
         self.btn_peresort_export = QPushButton(" Экспорт Excel")
         self.btn_peresort_export.setObjectName("DangerPrimary")
@@ -63,7 +61,6 @@ class PeresortTabMixin:
         top.addWidget(self.cmb_peresort_dept)
         top.addWidget(self.cmb_peresort_mode)
         top.addWidget(self.inp_peresort_search, 1)
-        top.addWidget(self.btn_peresort_refresh)
         top.addWidget(self.btn_peresort_export)
         lay.addLayout(top)
 
@@ -84,8 +81,6 @@ class PeresortTabMixin:
     def _refresh_peresort_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
         muted = "#9CA3AF" if dark else "#4B5563"
-        if hasattr(self, "btn_peresort_refresh"):
-            self.btn_peresort_refresh.setIcon(make_icon("refresh", muted, 14))
         if hasattr(self, "btn_peresort_export"):
             self.btn_peresort_export.setIcon(make_icon("download", "#FFFFFF", 14))
 
@@ -96,7 +91,6 @@ class PeresortTabMixin:
             self.lbl_peresort_summary.setText("Сначала загрузите файл остатков 1C (.xlsx) во вкладке «Живая сверка с 1C Остатками».")
             self.tbl_peresort.setRowCount(0)
             return
-        self.btn_peresort_refresh.setEnabled(False)
         self.lbl_peresort_summary.setText("Загрузка живых сканов филиала и расчёт пересорта...")
         branch = self._current_branch
         ost_snap = dict(self._ostatka_map)
@@ -112,7 +106,6 @@ class PeresortTabMixin:
             return raw_items, res
 
         def _ok(payload: tuple) -> None:
-            self.btn_peresort_refresh.setEnabled(True)
             try:
                 raw_items, res = payload
                 self._peresort_raw_items = raw_items
@@ -121,7 +114,6 @@ class PeresortTabMixin:
                 self.lbl_peresort_summary.setText(f"Ошибка расчёта: {exc}")
 
         def _err(e: str) -> None:
-            self.btn_peresort_refresh.setEnabled(True)
             self.lbl_peresort_summary.setText(f"Ошибка загрузки: {e}")
 
         self._start_worker(_fetch_and_compute, _ok, _err)

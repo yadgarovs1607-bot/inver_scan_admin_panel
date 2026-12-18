@@ -31,7 +31,7 @@ class ShelfMapMixin:
         top = QHBoxLayout()
         top.setSpacing(10)
 
-        self.lbl_map_total = QLabel("Нажмите «Обновить карту» для загрузки стеллажей филиала")
+        self.lbl_map_total = QLabel("Карта стеллажей филиала")
         self.lbl_map_total.setStyleSheet("font-size: 9.5pt; font-weight: 700;")
 
         self._map_legend_w = QWidget()
@@ -61,14 +61,9 @@ class ShelfMapMixin:
         leg_lay.addWidget(w_act)
         leg_lay.addWidget(w_miss)
 
-        self.btn_ref_map = QPushButton(" Обновить карту")
-        self.btn_ref_map.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ref_map.clicked.connect(self._refresh_shelf_map)
-
         top.addWidget(self.lbl_map_total)
         top.addWidget(self._map_legend_w)
         top.addStretch(1)
-        top.addWidget(self.btn_ref_map)
         lay.addLayout(top)
 
         self.map_scroll = QScrollArea()
@@ -84,9 +79,6 @@ class ShelfMapMixin:
         return w
 
     def _refresh_shelf_map_theme(self, dark: bool) -> None:
-        muted = "#9CA3AF" if dark else "#4B5563"
-        if hasattr(self, "btn_ref_map"):
-            self.btn_ref_map.setIcon(make_icon("refresh", muted, 14))
         if getattr(self, "_last_shelf_map_data", None):
             self._render_shelf_map(self._last_shelf_map_data)
 

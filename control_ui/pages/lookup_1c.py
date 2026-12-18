@@ -877,27 +877,7 @@ class Lookup1CMixin:
         ost_row.addWidget(self.btn_run_sverka)
         lay.addWidget(ost_card)
 
-        # 2. Зелёная лента успеха (выгрузка всех терминалов в бот)
-        self.sverka_banner = QFrame()
-        self.sverka_banner.setObjectName("SverkaBanner")
-        self.sverka_banner.setVisible(False)
-        b_lay = QHBoxLayout(self.sverka_banner)
-        b_lay.setContentsMargins(12, 6, 10, 6)
-        b_lay.setSpacing(8)
-        self.lbl_sverka_banner_ic = QLabel()
-        self.lbl_sverka_banner_ic.setFixedSize(16, 16)
-        self.lbl_sverka_banner_ic.setStyleSheet("background: transparent; border: none;")
-        self.lbl_sverka_banner = QLabel("")
-        self.lbl_sverka_banner.setObjectName("SverkaBannerText")
-        self.btn_close_sverka_banner = QPushButton()
-        self.btn_close_sverka_banner.setObjectName("IconBtn")
-        self.btn_close_sverka_banner.setFixedSize(22, 22)
-        self.btn_close_sverka_banner.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close_sverka_banner.clicked.connect(lambda: self.sverka_banner.setVisible(False))
-        b_lay.addWidget(self.lbl_sverka_banner_ic)
-        b_lay.addWidget(self.lbl_sverka_banner, 1)
-        b_lay.addWidget(self.btn_close_sverka_banner)
-        lay.addWidget(self.sverka_banner)
+        # Уведомления о выгрузке терминалов выводятся в правом нижнем углу (ToastManager)
 
         # 3. Основной контейнер отчёта (Тулбар + Таблицы + Нижние мини-листы как в Excel)
         self.sverka_host = _OverlayHostWidget()
@@ -970,13 +950,8 @@ class Lookup1CMixin:
         self.lbl_detail_title.setStyleSheet("font-size: 10pt; font-weight: 700;")
         self.lbl_detail_metrics = QLabel("")
         self.lbl_detail_metrics.setObjectName("SverkaMuted")
-        self.btn_detail_refresh = QPushButton(" Обновить")
-        self.btn_detail_refresh.setFixedHeight(26)
-        self.btn_detail_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_detail_refresh.clicked.connect(self._refresh_active_lookup)
         det_hdr.addWidget(self.lbl_detail_title, 1)
         det_hdr.addWidget(self.lbl_detail_metrics)
-        det_hdr.addWidget(self.btn_detail_refresh)
         det_lay.addLayout(det_hdr)
 
         self.tbl_detail_locs = QTableWidget(0, 5)
@@ -1141,12 +1116,6 @@ class Lookup1CMixin:
             self.btn_run_sverka.setIcon(make_icon(ic_name, "#FFFFFF", 15))
         if hasattr(self, "btn_export_sverka_xlsx"):
             self.btn_export_sverka_xlsx.setIcon(make_icon("download", "#FFFFFF", 14))
-        if hasattr(self, "btn_detail_refresh"):
-            self.btn_detail_refresh.setIcon(make_icon("refresh", muted, 14))
-        if hasattr(self, "lbl_sverka_banner_ic"):
-            self.lbl_sverka_banner_ic.setPixmap(make_icon("check_circle", grn_ic, 15).pixmap(15, 15))
-        if hasattr(self, "btn_close_sverka_banner"):
-            self.btn_close_sverka_banner.setIcon(make_icon("x_close", grn_ic, 12))
         if hasattr(self, "btn_sheet_detail"):
             self.btn_sheet_detail.setIcon(make_icon("map_pin", red_ic, 13))
         if hasattr(self, "btn_sheet_lsp"):
@@ -1341,7 +1310,7 @@ class Lookup1CMixin:
         br = self._current_branch
         ost_bytes = control_engine.get_branch_ostatka_bytes(br)
         if not ost_bytes:
-            QMessageBox.warning(self, "Нет остатков", f"Сначала загрузите ostatka.xlsx для филиала {br}.")
+            self._show_toast(f"Сначала загрузите ostatka.xlsx для филиала {br}.", level="warning", title="Нет остатков")
             return
 
         self._sverka_in_progress = True
@@ -1354,7 +1323,6 @@ class Lookup1CMixin:
         self.btn_sheet_lsp.setVisible(False)
         self._sverka_lsp_rows = []
         self._sverka_lsp_summary = {}
-        self.sverka_banner.setVisible(False)
 
         sessions = getattr(self, "_last_sessions", []) or []
         need_silent_upload = any(not bool(s.get("is_uploaded")) for s in sessions)
@@ -1417,8 +1385,7 @@ class Lookup1CMixin:
         self._start_worker(control_engine.fetch_branch_status, _ok, lambda _e: None, br)
 
     def _show_sverka_sync_banner(self, text: str) -> None:
-        self.lbl_sverka_banner.setText(text)
-        self.sverka_banner.setVisible(True)
+        self._show_toast(text, level="success", title="Синхронизация терминалов")
 
     def _execute_reconcile_table(self, br: str, ost_bytes: bytes) -> None:
         self._sverka_overlay.show_message("Отчет формируется...")
@@ -1465,7 +1432,7 @@ class Lookup1CMixin:
 
         def _err(e: str) -> None:
             self._abort_sverka_ui()
-            QMessageBox.warning(self, "Ошибка сверки", str(e))
+            self._show_toast(str(e), level="danger", title="Ошибка сверки")
 
         self._start_worker(_work, _ok, _err)
 
@@ -1588,7 +1555,7 @@ class Lookup1CMixin:
             self._sverka_lsp_in_progress = False
             self.btn_sverka_lsp.setEnabled(True)
             self._sverka_overlay.hide_overlay()
-            QMessageBox.warning(self, "Ошибка расчёта ЛСП", str(e))
+            self._show_toast(str(e), level="danger", title="Ошибка расчёта ЛСП")
 
         self._start_worker(_work, _ok, _err)
 
@@ -1813,10 +1780,10 @@ class Lookup1CMixin:
             if self._current_branch == br and not self._sverka_lsp_summary and lsp_res:
                 self._sverka_lsp_rows = lsp_res.get("rows") or []
                 self._sverka_lsp_summary = lsp_res
-            QMessageBox.information(
-                self,
-                "Файл сохранён",
-                f"Файл сверки 1С для филиала {br} сохранён (включая «Разбор_ЛСП» и «Пересорт_Закрыто»):\n{save_path}",
+            self._show_toast(
+                f"Файл сверки 1С ({br}) сохранён: {Path(save_path).name} (включая «Разбор_ЛСП» и «Пересорт_Закрыто»).",
+                level="success",
+                title="Экспорт в Excel",
             )
 
         def _err(e: str) -> None:
@@ -1860,11 +1827,9 @@ class Lookup1CMixin:
         if not self._current_branch or not bc:
             return
         br = self._current_branch
-        self.btn_detail_refresh.setEnabled(False)
         self._sverka_overlay.show_message("Поиск локаций по штрихкоду...")
 
         def _ok(res: dict) -> None:
-            self.btn_detail_refresh.setEnabled(True)
             self._sverka_overlay.hide_overlay()
             if self._current_branch != br or self._sverka_detail_bc != bc:
                 return
@@ -1899,9 +1864,8 @@ class Lookup1CMixin:
                 self.tbl_detail_locs.setItem(0, 1, empty_it)
 
         def _err(e: str) -> None:
-            self.btn_detail_refresh.setEnabled(True)
             self._sverka_overlay.hide_overlay()
-            QMessageBox.warning(self, "Ошибка поиска", str(e))
+            self._show_toast(str(e), level="danger", title="Ошибка поиска")
 
         self._start_worker(control_engine.fetch_live_lookup, _ok, _err, br, bc)
 
@@ -1930,8 +1894,6 @@ class Lookup1CMixin:
         self._sverka_net_lsp = 0.0
         self._sverka_xlsx_bytes = None
         self._sverka_filename = ""
-        if hasattr(self, "sverka_banner"):
-            self.sverka_banner.setVisible(False)
         if hasattr(self, "lbl_sverka_lsp_sep"):
             self.lbl_sverka_lsp_sep.setVisible(False)
         if hasattr(self, "btn_sverka_lsp"):

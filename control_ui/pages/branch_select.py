@@ -1,6 +1,6 @@
 """Стартовая страница выбора филиала и загрузки справочников."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -35,19 +35,29 @@ class BranchSelectMixin:
         t_lay.setContentsMargins(12, 4, 12, 4)
         t_lay.setSpacing(8)
 
-        badge = QLabel()
+        self.start_badge = QLabel()
+        badge = self.start_badge
         badge.setObjectName("BrandBadge")
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedSize(28, 28)
         badge.setPixmap(make_brand_pixmap("admin", 28))
-        lbl_brand = QLabel("InverScan Control")
+        lbl_brand = QLabel("REVIS Control")
         lbl_brand.setObjectName("BrandTitle")
         lbl_ver = QLabel(f"v{APP_VERSION}")
         lbl_ver.setObjectName("BrandSub")
 
+        self.btn_start_refresh = QPushButton()
+        self.btn_start_refresh.setObjectName("SubtleRefreshBtn")
+        self.btn_start_refresh.setFixedSize(28, 28)
+        self.btn_start_refresh.setIconSize(QSize(15, 15))
+        self.btn_start_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_start_refresh.setToolTip("Обновить список филиалов и каталог")
+        self.btn_start_refresh.clicked.connect(self._load_initial_data)
+
         self.btn_start_theme = QPushButton()
         self.btn_start_theme.setObjectName("IconBtn")
         self.btn_start_theme.setFixedSize(28, 28)
+        self.btn_start_theme.setIconSize(QSize(17, 17))
         self.btn_start_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start_theme.setToolTip("Тёмная / светлая тема")
         self.btn_start_theme.clicked.connect(self._toggle_dark_mode)
@@ -55,6 +65,7 @@ class BranchSelectMixin:
         self.btn_start_about = QPushButton()
         self.btn_start_about.setObjectName("IconBtn")
         self.btn_start_about.setFixedSize(28, 28)
+        self.btn_start_about.setIconSize(QSize(17, 17))
         self.btn_start_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_start_about.setToolTip("О программе")
         self.btn_start_about.clicked.connect(self._show_about_dialog)
@@ -63,6 +74,7 @@ class BranchSelectMixin:
         t_lay.addWidget(lbl_brand)
         t_lay.addWidget(lbl_ver)
         t_lay.addStretch(1)
+        t_lay.addWidget(self.btn_start_refresh)
         t_lay.addWidget(self.btn_start_theme)
         t_lay.addWidget(self.btn_start_about)
         outer.addWidget(top)
@@ -211,10 +223,10 @@ class BranchSelectMixin:
 
         def _on_err(err: str) -> None:
             _restore_btn()
-            QMessageBox.warning(
-                self,
-                "Ошибка связи",
-                f"Не удалось проверить статус филиала «{br}»:\n{err}",
+            self._show_toast(
+                f"Не удалось проверить статус филиала «{br}»: {err}",
+                level="danger",
+                title="Ошибка связи",
             )
 
         self._start_worker(control_engine.fetch_branch_status, _on_status, _on_err, br)

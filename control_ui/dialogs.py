@@ -54,10 +54,7 @@ class SessionItemsDialog(QDialog):
         dark = bool(getattr(parent, "_dark_mode", False))
         ic_muted = "#9CA3AF" if dark else "#4B5563"
         self._is_dark = dark
-        self.btn_ref = QPushButton(" Обновить")
-        self.btn_ref.setIcon(make_icon("refresh", ic_muted, 14))
-        self.btn_ref.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ref.clicked.connect(self._load)
+
         lbl_u_ic = QLabel()
         lbl_u_ic.setFixedSize(18, 18)
         lbl_u_ic.setPixmap(make_icon("user", "#F87171" if dark else "#B91C1C", 16).pixmap(16, 16))
@@ -65,7 +62,6 @@ class SessionItemsDialog(QDialog):
         top.addWidget(self.lbl_info, 1)
         top.addWidget(self.inp_filter)
         top.addWidget(self.chk_unk)
-        top.addWidget(self.btn_ref)
         lay.addLayout(top)
 
         self.tbl = QTableWidget(0, 7)
@@ -106,13 +102,11 @@ class SessionItemsDialog(QDialog):
         if self._loading:
             return
         self._loading = True
-        self.btn_ref.setEnabled(False)
         w = WorkerThread(control_engine.fetch_session_items, self._sid)
         self._workers.append(w)
 
         def _ok(data: dict) -> None:
             self._loading = False
-            self.btn_ref.setEnabled(True)
             sess = data.get("session") or {}
             items = data.get("items") or []
             emp = sess.get("employee") or "—"
@@ -134,7 +128,6 @@ class SessionItemsDialog(QDialog):
 
         def _err(e: str) -> None:
             self._loading = False
-            self.btn_ref.setEnabled(True)
             self.lbl_info.setText(f"Ошибка: {e}")
 
         def _clean() -> None:
@@ -327,7 +320,7 @@ class PinDialog(QDialog):
             desc = (
                 "В этом филиале инвентаризация ещё не открыта.\n"
                 "Установите PIN-код (от 1 до 4 цифр), чтобы открыть доступ "
-                "для терминалов InverScan и защитить сеансы от удаления:"
+                "для терминалов REVIS и защитить сеансы от удаления:"
             )
         else:
             desc = action_text or f"Введите PIN-код филиала «{branch}» (1–4 цифры):"

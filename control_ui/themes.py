@@ -410,6 +410,25 @@ QProgressBar {
 QProgressBar::chunk {
     background: #DC2626;
 }
+
+QPushButton#SubtleRefreshBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 0px;
+    min-height: 0px;
+}
+QPushButton#SubtleRefreshBtn:hover {
+    background: #E5E7EB;
+    border-color: #CBD5E1;
+}
+QPushButton#SubtleRefreshBtn:pressed {
+    background: #D1D5DB;
+}
+QPushButton#SubtleRefreshBtn:disabled {
+    background: transparent;
+    border-color: transparent;
+}
 QToolTip {
     background: #16181D;
     color: #F8FAFC;
@@ -827,6 +846,25 @@ QProgressBar {
 }
 QProgressBar::chunk {
     background: #DC2626;
+}
+
+QPushButton#SubtleRefreshBtn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    padding: 0px;
+    min-height: 0px;
+}
+QPushButton#SubtleRefreshBtn:hover {
+    background: #2C303A;
+    border-color: #3B404E;
+}
+QPushButton#SubtleRefreshBtn:pressed {
+    background: #22262E;
+}
+QPushButton#SubtleRefreshBtn:disabled {
+    background: transparent;
+    border-color: transparent;
 }
 QToolTip {
     background: #262A33;

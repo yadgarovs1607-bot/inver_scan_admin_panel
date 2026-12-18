@@ -136,29 +136,25 @@ class LiveMonitorMixin:
         self.tbl_sessions.setColumnWidth(9, del_w)
 
     def _on_manual_refresh(self) -> None:
-        """Мгновенное обновление всех актуальных данных по нажатию «Обновить»."""
+        """Общая кнопка обновления: мгновенно обновляет все окна (Живой контроль, Карта стеллажей, Сверка/Детали)."""
         if not self._current_branch:
+            self._load_initial_data()
             return
-        # Перезапускаем 10-сек таймер с нуля, чтобы не было лишнего дубля
         if self._poll_timer.isActive():
             self._poll_timer.start()
         self._manual_refresh_pending = True
         self.btn_refresh_now.setEnabled(False)
-        self.btn_refresh_now.setText("  Обновление...")
-        self.lbl_status_main.setText("Обновление данных с сервера...")
+        self.lbl_status_main.setText("Обновление всех данных с сервера...")
 
         self._refresh_branch_status(from_manual=True)
-        cur_idx = self.view_stack.currentIndex()
-        if cur_idx == 1 and self._pending_lookup_query:
+        self._refresh_shelf_map()
+        if getattr(self, "_sverka_detail_bc", "") or getattr(self, "_pending_lookup_query", ""):
             self._refresh_active_lookup()
-        elif cur_idx == 2:
-            self._refresh_shelf_map()
 
     def _finish_manual_refresh_ui(self, err_msg: str = "") -> None:
         if self._manual_refresh_pending:
             self._manual_refresh_pending = False
             self.btn_refresh_now.setEnabled(True)
-            self.btn_refresh_now.setText("  Обновить")
         if err_msg:
             self.lbl_status_main.setText(f"Ошибка обновления: {err_msg}")
         else:
@@ -187,10 +183,10 @@ class LiveMonitorMixin:
         if data.get("pin_set") is False and not (data.get("sessions") or []):
             br_closed = self._current_branch
             self._go_branch_select()
-            QMessageBox.information(
-                self,
-                "Филиал закрыт",
+            self._show_toast(
                 f"Инвентаризация по филиалу «{br_closed}» была закрыта администратором.",
+                level="warning",
+                title="Филиал закрыт",
             )
             return
 
@@ -342,16 +338,16 @@ class LiveMonitorMixin:
 
         def _ok(res: dict) -> None:
             cnt = int(res.get("sent_count") or 0)
-            QMessageBox.information(
-                self,
-                "Сообщение отправлено",
+            self._show_toast(
                 f"Сообщение отправлено на все ПК филиала (получателей: {cnt}).",
+                level="success",
+                title="Рассылка отправлена",
             )
 
         self._start_worker(
             control_engine.send_admin_message,
             _ok,
-            lambda e: QMessageBox.warning(self, "Ошибка", str(e)),
+            lambda e: self._show_toast(str(e), level="danger", title="Ошибка отправки"),
             text.strip(),
             self._current_branch,
         )
@@ -378,7 +374,7 @@ class LiveMonitorMixin:
         self._start_worker(
             control_engine.send_session_action,
             lambda _r: self._refresh_branch_status(),
-            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
+            lambda e: self._show_toast(str(e), level="danger", title="Доступ запрещён"),
             "delete",
             session_id,
             self._current_branch,
@@ -452,8 +448,8 @@ class LiveMonitorMixin:
         self.lbl_progress_msg.setText(msg)
         self.lbl_status_main.setText(msg)
         self.btn_force_upload.setEnabled(True)
+        self._show_toast(msg, level="success", title="Выгрузка завершена")
         self._refresh_branch_status()
-        # Автоматически скрываем полосу через 2.5 сек, чтобы 100% не создавало эффект «зависшей» загрузки
         self._progress_hide_timer.start(2_500)
 
     # =========================================================================
@@ -489,18 +485,18 @@ class LiveMonitorMixin:
 
         def _ok(res: dict) -> None:
             cnt = int(res.get("cleared_count") or 0)
-            QMessageBox.information(
-                self,
-                "Готово",
-                f"Все сеансы филиала {br_name} закрыты и очищены ({cnt} шт.).\n"
-                "Доступ филиала для терминалов InverScan снова закрыт.",
+            self._show_toast(
+                f"Все сеансы филиала {br_name} закрыты и очищены ({cnt} шт.). "
+                "Доступ филиала для терминалов REVIS снова закрыт.",
+                level="success",
+                title="Филиал закрыт",
             )
             self._go_branch_select()
 
         self._start_worker(
             control_engine.send_session_action,
             _ok,
-            lambda e: QMessageBox.warning(self, "Доступ запрещён", str(e)),
+            lambda e: self._show_toast(str(e), level="danger", title="Доступ запрещён"),
             "close_all_branch",
             "",
             br_name,
@@ -528,11 +524,11 @@ class LiveMonitorMixin:
                 tot = fmt_qty(stats.get("total_qty", 0))
                 sess_cnt = stats.get("sessions_count", stats.get("sessions", "—"))
                 unk = stats.get("unknown_rows", 0)
-                QMessageBox.information(
-                    self,
-                    "Файл сохранён",
-                    f"Сводный файл филиала {br} сохранён:\n{save_path}\n\n"
-                    f"• Сеансов: {sess_cnt}\n• Всего подсчитано: {tot} шт.\n• Неизвестных строк: {unk}",
+                self._show_toast(
+                    f"Сводный файл {br} сохранён ({Path(save_path).name}).\n"
+                    f"Сеансов: {sess_cnt} • Подсчитано: {tot} шт. • Неизв.: {unk}",
+                    level="success",
+                    title="Excel сохранён",
                 )
             except Exception as exc:
                 QMessageBox.critical(self, "Ошибка сохранения", str(exc))
@@ -540,6 +536,6 @@ class LiveMonitorMixin:
         def _err(e: str) -> None:
             self.btn_download_excel.setEnabled(True)
             self.btn_download_excel.setText("" if self._sidebar_collapsed else "  Скачать Excel")
-            QMessageBox.warning(self, "Не удалось скачать файл", str(e))
+            self._show_toast(str(e), level="danger", title="Ошибка загрузки Excel")
 
         self._start_worker(control_engine.download_branch_excel, _ok, _err, br)

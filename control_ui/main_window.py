@@ -2,7 +2,7 @@
 
 from typing import Callable, Dict, List, Optional
 
-from PySide6.QtCore import QEvent, Qt, QThread, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,8 +29,9 @@ from control_ui.pages.lookup_1c import Lookup1CMixin
 from control_ui.pages.peresort_tab import PeresortTabMixin
 from control_ui.pages.shelf_map import ShelfMapMixin
 from control_ui.themes import DARK_QSS, LIGHT_QSS
+from control_ui.toast_manager import ToastManager
 from control_ui.workers import WorkerThread
-from ui_icons import apply_fusion_palette, make_brand_pixmap, make_icon
+from ui_icons import apply_fusion_palette, make_brand_icon, make_brand_pixmap, make_icon
 from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
 
@@ -44,13 +45,16 @@ class InverScanControlWindow(
 ):
     def __init__(self, on_release_single_instance: Optional[Callable[[], None]] = None) -> None:
         super().__init__()
-        self.setWindowTitle(f"InverScan Control v{APP_VERSION} — Панель управления филиалом")
+        self.setWindowTitle(f"REVIS Control v{APP_VERSION} — Панель управления филиалом")
         self.resize(1280, 780)
         self.setMinimumSize(820, 520)
 
         ico = control_engine.BUNDLE_DIR / "assets" / "inverscan_control.ico"
-        if ico.exists():
-            self.setWindowIcon(QIcon(str(ico)))
+        win_icon = QIcon(str(ico)) if ico.exists() else make_brand_icon("admin", 32)
+        self.setWindowIcon(win_icon)
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.setWindowIcon(win_icon)
 
         self._on_release_single_instance = on_release_single_instance
         self._update_check_worker: Optional[UpdateCheckWorker] = None
@@ -112,7 +116,7 @@ class InverScanControlWindow(
             dlg = MandatoryUpdateDialog(
                 parent=self,
                 manifest=manifest,
-                app_name="InverScan Control",
+                app_name="REVIS Control",
                 app_kind="admin",
                 current_version=APP_VERSION,
                 dark_mode=self._dark_mode,
@@ -150,6 +154,7 @@ class InverScanControlWindow(
 
         self._sidebar_collapsed = False
         self._active_tab_idx = 0
+        self.toast_manager = ToastManager(self)
 
         # Stacked pages: 0 = Classic Win32 Branch Selector, 1 = Classic Win32 Control Center
         self.stack = QStackedWidget()
@@ -177,7 +182,7 @@ class InverScanControlWindow(
         sep2 = QFrame()
         sep2.setObjectName("StatusSep")
         sep2.setFixedHeight(15)
-        self.lbl_status_ver = QLabel(f"InverScan Control v{APP_VERSION}")
+        self.lbl_status_ver = QLabel(f"REVIS Control v{APP_VERSION}")
         self.lbl_status_ver.setObjectName("StatusPane")
 
         sb_lay.addWidget(self.lbl_status_main, 1)
@@ -217,7 +222,7 @@ class InverScanControlWindow(
         bb_lay = QVBoxLayout(self.sb_brand_box)
         bb_lay.setContentsMargins(0, 0, 0, 0)
         bb_lay.setSpacing(0)
-        lbl_bt = QLabel("InverScan Control")
+        lbl_bt = QLabel("REVIS Control")
         lbl_bt.setObjectName("BrandTitle")
         lbl_bs = QLabel(f"Панель аудитора • v{APP_VERSION}")
         lbl_bs.setObjectName("BrandSub")
@@ -226,7 +231,8 @@ class InverScanControlWindow(
 
         self.btn_collapse = QPushButton()
         self.btn_collapse.setObjectName("IconBtn")
-        self.btn_collapse.setFixedSize(26, 26)
+        self.btn_collapse.setFixedSize(28, 28)
+        self.btn_collapse.setIconSize(QSize(17, 17))
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setToolTip("Свернуть / развернуть панель")
         self.btn_collapse.clicked.connect(self._toggle_sidebar)
@@ -239,6 +245,7 @@ class InverScanControlWindow(
         # Clickable Branch Selector Button
         self.btn_branch_pill = QPushButton("  (S01) Филиал")
         self.btn_branch_pill.setObjectName("BranchSelectorBtn")
+        self.btn_branch_pill.setIconSize(QSize(18, 18))
         self.btn_branch_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_branch_pill.setToolTip("Нажмите, чтобы сменить филиал")
         self.btn_branch_pill.clicked.connect(self._go_branch_select)
@@ -253,12 +260,13 @@ class InverScanControlWindow(
         self._nav_buttons: list[tuple[QPushButton, str, str]] = []
         nav_defs = [
             ("Живой контроль", "radio", 0),
-            ("Живая сверка 1С", "scale", 1),
+            ("Живая сверка 1С", "revis_owl", 1),
             ("Карта стеллажей", "grid", 2),
         ]
         for label, icon_name, idx in nav_defs:
             btn = QPushButton(f"  {label}")
             btn.setObjectName("NavPill")
+            btn.setIconSize(QSize(18, 18))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setProperty("active", idx == 0)
             btn.clicked.connect(lambda _=False, i=idx: self._select_nav_tab(i))
@@ -278,6 +286,7 @@ class InverScanControlWindow(
 
         self.btn_download_excel = QPushButton("  Скачать Excel")
         self.btn_download_excel.setObjectName("NavPill")
+        self.btn_download_excel.setIconSize(QSize(18, 18))
         self.btn_download_excel.setEnabled(False)
         self.btn_download_excel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_download_excel.setToolTip("Доступно после завершения всех сеансов (100% загружено в бот)")
@@ -286,6 +295,7 @@ class InverScanControlWindow(
 
         self.btn_msg_all = QPushButton("  Написать всем ПК")
         self.btn_msg_all.setObjectName("NavPill")
+        self.btn_msg_all.setIconSize(QSize(18, 18))
         self.btn_msg_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_msg_all.setToolTip("Отправить мгновенное сообщение на экраны всех активных ПК филиала")
         self.btn_msg_all.clicked.connect(self._on_send_message_all)
@@ -294,6 +304,7 @@ class InverScanControlWindow(
         sb.addSpacing(4)
         self.btn_force_upload = QPushButton("  Закончить пересчёт")
         self.btn_force_upload.setObjectName("NavPrimary")
+        self.btn_force_upload.setIconSize(QSize(18, 18))
         self.btn_force_upload.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_force_upload.setToolTip("Отправить всем ПК команду финализации и выгрузки в бот")
         self.btn_force_upload.clicked.connect(self._on_force_upload_all)
@@ -309,6 +320,7 @@ class InverScanControlWindow(
 
         self.btn_close_all = QPushButton("  Закрыть филиал")
         self.btn_close_all.setObjectName("NavDanger")
+        self.btn_close_all.setIconSize(QSize(18, 18))
         self.btn_close_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_close_all.setToolTip("Закрыть и очистить все сеансы филиала (требуется PIN)")
         self.btn_close_all.clicked.connect(self._on_close_all_branch)
@@ -329,14 +341,16 @@ class InverScanControlWindow(
 
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconBtn")
-        self.btn_theme.setFixedSize(26, 26)
+        self.btn_theme.setFixedSize(28, 28)
+        self.btn_theme.setIconSize(QSize(17, 17))
         self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_theme.setToolTip("Тёмная / светлая тема")
         self.btn_theme.clicked.connect(self._toggle_dark_mode)
 
         self.btn_about = QPushButton()
         self.btn_about.setObjectName("IconBtn")
-        self.btn_about.setFixedSize(26, 26)
+        self.btn_about.setFixedSize(28, 28)
+        self.btn_about.setIconSize(QSize(17, 17))
         self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_about.setToolTip("О программе")
         self.btn_about.clicked.connect(self._show_about_dialog)
@@ -377,9 +391,12 @@ class InverScanControlWindow(
         self.inp_live_search.setClearButtonEnabled(True)
         self.inp_live_search.textChanged.connect(self._filter_live_table)
 
-        self.btn_refresh_now = QPushButton("  Обновить")
-        self.btn_refresh_now.setFixedHeight(26)
+        self.btn_refresh_now = QPushButton()
+        self.btn_refresh_now.setObjectName("SubtleRefreshBtn")
+        self.btn_refresh_now.setFixedSize(28, 28)
+        self.btn_refresh_now.setIconSize(QSize(15, 15))
         self.btn_refresh_now.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_refresh_now.setToolTip("Обновить все окна")
         self.btn_refresh_now.clicked.connect(self._on_manual_refresh)
 
         wb_lay.addWidget(self.lbl_view_title)
@@ -493,6 +510,13 @@ class InverScanControlWindow(
             self.btn_msg_all.setText("  Написать всем ПК")
             self.btn_force_upload.setText("  Закончить пересчёт")
             self.btn_close_all.setText("  Закрыть филиал")
+        if hasattr(self, "toast_manager"):
+            self.toast_manager.set_dark_mode(dark)
+        brand_pm = make_brand_pixmap("admin", 28, dark=dark)
+        if hasattr(self, "sb_badge"):
+            self.sb_badge.setPixmap(brand_pm)
+        if hasattr(self, "start_badge"):
+            self.start_badge.setPixmap(brand_pm)
         self._refresh_sidebar_icons()
         QTimer.singleShot(0, self._adjust_sessions_columns)
 
@@ -513,28 +537,50 @@ class InverScanControlWindow(
         self._refresh_sidebar_icons()
         self._on_tab_changed(idx)
 
+    def _show_toast(
+        self,
+        msg: str,
+        level: str = "info",
+        title: str = "",
+        hold_ms: int = 10_000,
+        persistent: bool = False,
+        key: Optional[str] = None,
+    ) -> None:
+        if hasattr(self, "toast_manager"):
+            self.toast_manager.show_toast(
+                message=msg,
+                level=level,
+                title=title,
+                hold_ms=hold_ms,
+                persistent=persistent,
+                key=key,
+            )
+
     def _refresh_sidebar_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
         muted = "#9CA3AF" if dark else "#4B5563"
+        subtle_ref = "#52596B" if dark else "#9CA3AF"
         active_col = "#F87171" if dark else "#B91C1C"
         danger_col = "#F87171" if dark else "#B91C1C"
         green_col = "#34D399" if dark else "#107C41"
 
-        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 15))
-        self.btn_branch_pill.setIcon(make_icon("store", danger_col, 15))
+        self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 17))
+        self.btn_branch_pill.setIcon(make_icon("store", danger_col, 18))
         for i, (btn, _lbl, ic) in enumerate(self._nav_buttons):
-            btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 15))
-        self.btn_download_excel.setIcon(make_icon("excel", green_col, 15))
-        self.btn_msg_all.setIcon(make_icon("megaphone", muted, 15))
-        self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 15))
-        self.btn_close_all.setIcon(make_icon("trash", danger_col, 15))
-        self.btn_refresh_now.setIcon(make_icon("refresh", muted, 14))
+            btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 18))
+        self.btn_download_excel.setIcon(make_icon("excel", green_col, 18))
+        self.btn_msg_all.setIcon(make_icon("megaphone", muted, 18))
+        self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 18))
+        self.btn_close_all.setIcon(make_icon("trash", danger_col, 18))
+        self.btn_refresh_now.setIcon(make_icon("refresh", subtle_ref, 15))
+        if hasattr(self, "btn_start_refresh"):
+            self.btn_start_refresh.setIcon(make_icon("refresh", subtle_ref, 15))
         if hasattr(self, "btn_hide_prog"):
             self.btn_hide_prog.setIcon(make_icon("x_close", muted, 13))
         if hasattr(self, "btn_enter_branch"):
-            self.btn_enter_branch.setIcon(make_icon("arrow_right", "#FFFFFF", 15))
-        theme_ic = make_icon("sun" if dark else "moon", muted, 15)
-        info_ic = make_icon("info", muted, 15)
+            self.btn_enter_branch.setIcon(make_icon("arrow_right", "#FFFFFF", 16))
+        theme_ic = make_icon("sun" if dark else "moon", muted, 17)
+        info_ic = make_icon("info", muted, 17)
         self.btn_theme.setIcon(theme_ic)
         self.btn_about.setIcon(info_ic)
         self.btn_start_theme.setIcon(theme_ic)
