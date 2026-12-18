@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 from control_ui.constants import fmt_money, fmt_qty
+from ui_icons import make_icon, make_status_dot
 
 
 class PeresortTabMixin:
@@ -39,21 +40,21 @@ class PeresortTabMixin:
 
         self.cmb_peresort_mode = QComboBox()
         self.cmb_peresort_mode.setMinimumWidth(230)
-        self.cmb_peresort_mode.addItem("🔀 Авто-Пересорт (пары + / −)", "peresort")
-        self.cmb_peresort_mode.addItem("🟢 Излишки (+) — Топ по ЛСП", "surplus")
-        self.cmb_peresort_mode.addItem("🔴 Недостачи (−) — Топ по ЛСП", "shortage")
-        self.cmb_peresort_mode.addItem("⚖ Все расхождения — Топ по ЛСП", "all")
+        self.cmb_peresort_mode.addItem(make_icon("swap", "#64748B", 14), "Авто-Пересорт (пары + / −)", "peresort")
+        self.cmb_peresort_mode.addItem(make_status_dot("#16A34A", 10), "Излишки (+) — Топ по ЛСП", "surplus")
+        self.cmb_peresort_mode.addItem(make_status_dot("#DC2626", 10), "Недостачи (−) — Топ по ЛСП", "shortage")
+        self.cmb_peresort_mode.addItem(make_icon("scale", "#64748B", 14), "Все расхождения — Топ по ЛСП", "all")
         self.cmb_peresort_mode.currentIndexChanged.connect(self._render_peresort_table)
 
         self.inp_peresort_search = QLineEdit()
         self.inp_peresort_search.setPlaceholderText("Фильтр по названию, штрихкоду, артикулу...")
         self.inp_peresort_search.textChanged.connect(self._render_peresort_table)
 
-        self.btn_peresort_refresh = QPushButton("↻ Обновить")
+        self.btn_peresort_refresh = QPushButton(" Обновить")
         self.btn_peresort_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_peresort_refresh.clicked.connect(self._refresh_peresort_tab)
 
-        self.btn_peresort_export = QPushButton("📥 Экспорт Excel")
+        self.btn_peresort_export = QPushButton(" Экспорт Excel")
         self.btn_peresort_export.setObjectName("DangerPrimary")
         self.btn_peresort_export.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_peresort_export.clicked.connect(self._export_peresort_excel)
@@ -80,15 +81,23 @@ class PeresortTabMixin:
         lay.addWidget(self.tbl_peresort, 1)
         return w
 
+    def _refresh_peresort_icons(self) -> None:
+        dark = getattr(self, "_dark_mode", False)
+        muted = "#9CA3AF" if dark else "#4B5563"
+        if hasattr(self, "btn_peresort_refresh"):
+            self.btn_peresort_refresh.setIcon(make_icon("refresh", muted, 14))
+        if hasattr(self, "btn_peresort_export"):
+            self.btn_peresort_export.setIcon(make_icon("download", "#FFFFFF", 14))
+
     def _refresh_peresort_tab(self) -> None:
         if not self._current_branch:
             return
         if not self._ostatka_map:
-            self.lbl_peresort_summary.setText("⚠ Сначала загрузите файл остатков 1C (.xlsx) во вкладке «Живая сверка с 1C Остатками».")
+            self.lbl_peresort_summary.setText("Сначала загрузите файл остатков 1C (.xlsx) во вкладке «Живая сверка с 1C Остатками».")
             self.tbl_peresort.setRowCount(0)
             return
         self.btn_peresort_refresh.setEnabled(False)
-        self.lbl_peresort_summary.setText("⏳ Загрузка живых сканов филиала и расчёт пересорта...")
+        self.lbl_peresort_summary.setText("Загрузка живых сканов филиала и расчёт пересорта...")
         branch = self._current_branch
         ost_snap = dict(self._ostatka_map)
         cat_snap = dict(self._catalog_by_bc)
@@ -109,11 +118,11 @@ class PeresortTabMixin:
                 self._peresort_raw_items = raw_items
                 self._apply_peresort_result(res, cur_dept)
             except Exception as exc:
-                self.lbl_peresort_summary.setText(f"❌ Ошибка расчёта: {exc}")
+                self.lbl_peresort_summary.setText(f"Ошибка расчёта: {exc}")
 
         def _err(e: str) -> None:
             self.btn_peresort_refresh.setEnabled(True)
-            self.lbl_peresort_summary.setText(f"❌ Ошибка загрузки: {e}")
+            self.lbl_peresort_summary.setText(f"Ошибка загрузки: {e}")
 
         self._start_worker(_fetch_and_compute, _ok, _err)
 
@@ -132,9 +141,9 @@ class PeresortTabMixin:
 
         sm = res.get("summary") or {}
         self.lbl_peresort_summary.setText(
-            f"🟢 Излишки (+): {sm.get('surp_cnt',0)} поз. ({fmt_qty(sm.get('surp_qty',0))} шт / {fmt_money(sm.get('surp_lsp',0))})   •   "
-            f"🔴 Недостачи (−): {sm.get('short_cnt',0)} поз. ({fmt_qty(sm.get('short_qty',0))} шт / {fmt_money(sm.get('short_lsp',0))})   •   "
-            f"🔀 Авто-Пересорт: {sm.get('peresort_cnt',0)} пар ({fmt_qty(sm.get('peresort_qty',0))} шт / {fmt_money(sm.get('peresort_lsp',0))})"
+            f"Излишки (+): {sm.get('surp_cnt',0)} поз. ({fmt_qty(sm.get('surp_qty',0))} шт / {fmt_money(sm.get('surp_lsp',0))})   •   "
+            f"Недостачи (−): {sm.get('short_cnt',0)} поз. ({fmt_qty(sm.get('short_qty',0))} шт / {fmt_money(sm.get('short_lsp',0))})   •   "
+            f"Авто-Пересорт: {sm.get('peresort_cnt',0)} пар ({fmt_qty(sm.get('peresort_qty',0))} шт / {fmt_money(sm.get('peresort_lsp',0))})"
         )
         self._render_peresort_table()
 

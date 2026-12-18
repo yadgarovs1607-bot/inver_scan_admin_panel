@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 import control_engine
 from control_ui.constants import APP_VERSION
 from control_ui.dialogs import PinDialog
+from ui_icons import make_brand_pixmap, make_icon, make_status_dot
 
 
 class BranchSelectMixin:
@@ -34,10 +35,11 @@ class BranchSelectMixin:
         t_lay.setContentsMargins(12, 4, 12, 4)
         t_lay.setSpacing(8)
 
-        badge = QLabel("IC")
+        badge = QLabel()
         badge.setObjectName("BrandBadge")
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedSize(26, 26)
+        badge.setFixedSize(28, 28)
+        badge.setPixmap(make_brand_pixmap("admin", 28))
         lbl_brand = QLabel("InverScan Control")
         lbl_brand.setObjectName("BrandTitle")
         lbl_ver = QLabel(f"v{APP_VERSION}")
@@ -84,14 +86,14 @@ class BranchSelectMixin:
         c_lay.setSpacing(10)
 
         lbl_kicker = QLabel("ПАНЕЛЬ СТАРШЕГО АУДИТОРА")
-        lbl_kicker.setStyleSheet("color: #B91C1C; font-size: 8pt; font-weight: 700; letter-spacing: 0.6px;")
+        lbl_kicker.setObjectName("KickerLabel")
         lbl_h = QLabel("Выберите филиал для контроля")
         lbl_h.setStyleSheet("font-size: 13pt; font-weight: 700;")
         lbl_desc = QLabel(
             "Живой мониторинг всех ПК филиала, карта стеллажей, сверка с остатками 1С и управление инвентаризацией."
         )
         lbl_desc.setWordWrap(True)
-        lbl_desc.setStyleSheet("color: #6B7280; font-size: 9pt;")
+        lbl_desc.setObjectName("CardDesc")
 
         div_start = QFrame()
         div_start.setObjectName("SidebarDivider")
@@ -102,14 +104,14 @@ class BranchSelectMixin:
         self.cmb_branch = QComboBox()
         self.cmb_branch.setFixedHeight(32)
 
-        self.btn_enter_branch = QPushButton("Открыть контроль филиала →")
+        self.btn_enter_branch = QPushButton(" Открыть контроль филиала")
         self.btn_enter_branch.setObjectName("PrimaryBtn")
         self.btn_enter_branch.setFixedHeight(34)
         self.btn_enter_branch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enter_branch.clicked.connect(self._enter_selected_branch)
 
         self.lbl_catalog_info = QLabel("Синхронизация каталога с сервером...")
-        self.lbl_catalog_info.setStyleSheet("color: #6B7280; font-size: 8pt;")
+        self.lbl_catalog_info.setObjectName("SidebarMuted")
 
         c_lay.addWidget(lbl_kicker)
         c_lay.addWidget(lbl_h)
@@ -134,9 +136,13 @@ class BranchSelectMixin:
             branches, open_set = res
             self.cmb_branch.clear()
             sel_idx = 0
+            dot_open = make_status_dot("#16A34A", 10, ring=True)
+            dot_closed = make_status_dot("#9CA3AF", 10, ring=False)
             for idx, b in enumerate(branches):
-                label = f"{b}  •  🟢 Открыт" if b in open_set else b
-                self.cmb_branch.addItem(label, b)
+                if b in open_set:
+                    self.cmb_branch.addItem(dot_open, f"{b}  •  Открыт", b)
+                else:
+                    self.cmb_branch.addItem(dot_closed, b, b)
                 if b == cur_br:
                     sel_idx = idx
             if branches:
@@ -168,7 +174,7 @@ class BranchSelectMixin:
 
         def _restore_btn() -> None:
             self.btn_enter_branch.setEnabled(True)
-            self.btn_enter_branch.setText("Открыть контроль филиала →")
+            self.btn_enter_branch.setText(" Открыть контроль филиала")
 
         def _on_status(data: dict) -> None:
             _restore_btn()

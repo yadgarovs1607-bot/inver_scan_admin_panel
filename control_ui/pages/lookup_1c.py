@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 
 import control_engine
 from control_ui.constants import fmt_qty
+from ui_icons import make_icon, make_status_dot
 
 
 _PERESORT_STOP = {
@@ -702,13 +703,7 @@ class _ReportLoadingOverlay(QFrame):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setObjectName("OneCLoadingCard")
-        self.setStyleSheet(
-            "QFrame#OneCLoadingCard {"
-            "  background: #FFFFFF;"
-            "  border: 1px solid #CBD5E1;"
-            "  border-radius: 4px;"
-            "}"
-        )
+        self._dark = False
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(14)
         shadow.setOffset(0, 3)
@@ -728,7 +723,25 @@ class _ReportLoadingOverlay(QFrame):
         lay.addWidget(self.lbl_text)
         self.setFixedHeight(58)
         self.setMinimumWidth(260)
+        self.set_dark_mode(False)
         self.hide()
+
+    def set_dark_mode(self, dark: bool) -> None:
+        self._dark = bool(dark)
+        if dark:
+            self.setStyleSheet(
+                "QFrame#OneCLoadingCard { background: #20242C; border: 1px solid #3B404E; border-radius: 4px; }"
+            )
+            self.lbl_text.setStyleSheet(
+                "color: #F3F4F6; font-size: 10.5pt; font-weight: 600; background: transparent; border: none;"
+            )
+        else:
+            self.setStyleSheet(
+                "QFrame#OneCLoadingCard { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; }"
+            )
+            self.lbl_text.setStyleSheet(
+                "color: #111827; font-size: 10.5pt; font-weight: 600; background: transparent; border: none;"
+            )
 
     def show_message(self, text: str = "Отчет формируется...") -> None:
         self.lbl_text.setText(text)
@@ -843,14 +856,14 @@ class Lookup1CMixin:
         ost_row.setContentsMargins(12, 9, 12, 9)
         ost_row.setSpacing(10)
 
-        self.btn_load_ost = QPushButton("📂 Загрузить ostatka.xlsx")
+        self.btn_load_ost = QPushButton(" Загрузить ostatka.xlsx")
         self.btn_load_ost.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_load_ost.clicked.connect(self._on_load_ostatka)
 
         self.lbl_ost_status = QLabel("Остатки 1C не загружены")
-        self.lbl_ost_status.setStyleSheet("color: #64748B; font-size: 9pt; font-weight: 600;")
+        self.lbl_ost_status.setObjectName("SverkaMuted")
 
-        self.btn_run_sverka = QPushButton("📊 Сделать сверку")
+        self.btn_run_sverka = QPushButton(" Сделать сверку")
         self.btn_run_sverka.setObjectName("DangerPrimary")
         self.btn_run_sverka.setEnabled(False)
         self.btn_run_sverka.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -866,27 +879,24 @@ class Lookup1CMixin:
 
         # 2. Зелёная лента успеха (выгрузка всех терминалов в бот)
         self.sverka_banner = QFrame()
-        self.sverka_banner.setStyleSheet(
-            "QFrame { background: #DCFCE7; border: 1px solid #86EFAC; border-radius: 3px; }"
-        )
+        self.sverka_banner.setObjectName("SverkaBanner")
         self.sverka_banner.setVisible(False)
         b_lay = QHBoxLayout(self.sverka_banner)
         b_lay.setContentsMargins(12, 6, 10, 6)
         b_lay.setSpacing(8)
+        self.lbl_sverka_banner_ic = QLabel()
+        self.lbl_sverka_banner_ic.setFixedSize(16, 16)
+        self.lbl_sverka_banner_ic.setStyleSheet("background: transparent; border: none;")
         self.lbl_sverka_banner = QLabel("")
-        self.lbl_sverka_banner.setStyleSheet(
-            "color: #166534; font-size: 9pt; font-weight: 700; border: none; background: transparent;"
-        )
-        btn_close_banner = QPushButton("✕")
-        btn_close_banner.setFixedSize(20, 20)
-        btn_close_banner.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_close_banner.setStyleSheet(
-            "QPushButton { background: transparent; color: #166534; border: none; font-weight: 800; padding: 0; min-height: 0; }"
-            "QPushButton:hover { color: #14532D; }"
-        )
-        btn_close_banner.clicked.connect(lambda: self.sverka_banner.setVisible(False))
+        self.lbl_sverka_banner.setObjectName("SverkaBannerText")
+        self.btn_close_sverka_banner = QPushButton()
+        self.btn_close_sverka_banner.setObjectName("IconBtn")
+        self.btn_close_sverka_banner.setFixedSize(22, 22)
+        self.btn_close_sverka_banner.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close_sverka_banner.clicked.connect(lambda: self.sverka_banner.setVisible(False))
+        b_lay.addWidget(self.lbl_sverka_banner_ic)
         b_lay.addWidget(self.lbl_sverka_banner, 1)
-        b_lay.addWidget(btn_close_banner)
+        b_lay.addWidget(self.btn_close_sverka_banner)
         lay.addWidget(self.sverka_banner)
 
         # 3. Основной контейнер отчёта (Тулбар + Таблицы + Нижние мини-листы как в Excel)
@@ -898,9 +908,7 @@ class Lookup1CMixin:
 
         # 3.1 Верхняя панель над таблицей: Поиск + Сводка + Кликабельная сумма ЛСП + Экспорт в Excel
         tb_bar = QFrame()
-        tb_bar.setStyleSheet(
-            "QFrame { background: #F8FAFC; border-bottom: 1px solid #E2E8F0; }"
-        )
+        tb_bar.setObjectName("SverkaToolbar")
         tb_lay = QHBoxLayout(tb_bar)
         tb_lay.setContentsMargins(10, 6, 10, 6)
         tb_lay.setSpacing(8)
@@ -908,13 +916,12 @@ class Lookup1CMixin:
         self.inp_sverka_filter = QLineEdit()
         self.inp_sverka_filter.setFixedHeight(28)
         self.inp_sverka_filter.setMaximumWidth(260)
-        self.inp_sverka_filter.setPlaceholderText("🔍 Фильтр по штрихкоду / названию...")
+        self.inp_sverka_filter.setPlaceholderText("Фильтр по штрихкоду / названию...")
+        self.inp_sverka_filter.setClearButtonEnabled(True)
         self.inp_sverka_filter.textChanged.connect(self._render_sverka_tables)
 
         self.lbl_sverka_stats = QLabel("Нажмите «Сделать сверку», чтобы построить отчёт по филиалу")
-        self.lbl_sverka_stats.setStyleSheet(
-            "color: #475569; font-size: 8.5pt; font-weight: 600; border: none; background: transparent;"
-        )
+        self.lbl_sverka_stats.setObjectName("SverkaMuted")
 
         self.lbl_sverka_lsp_sep = QLabel("•")
         self.lbl_sverka_lsp_sep.setStyleSheet(
@@ -929,7 +936,7 @@ class Lookup1CMixin:
         self.btn_sverka_lsp.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_sverka_lsp.clicked.connect(self._on_open_lsp_breakdown)
 
-        self.btn_export_sverka_xlsx = QPushButton("📥 Экспорт в Excel")
+        self.btn_export_sverka_xlsx = QPushButton(" Экспорт в Excel")
         self.btn_export_sverka_xlsx.setObjectName("ExcelGreen")
         self.btn_export_sverka_xlsx.setFixedHeight(28)
         self.btn_export_sverka_xlsx.setEnabled(False)
@@ -962,8 +969,8 @@ class Lookup1CMixin:
         self.lbl_detail_title = QLabel("Выберите штрихкод двойным кликом в таблице сверки")
         self.lbl_detail_title.setStyleSheet("font-size: 10pt; font-weight: 700;")
         self.lbl_detail_metrics = QLabel("")
-        self.lbl_detail_metrics.setStyleSheet("font-size: 9pt; font-weight: 700; color: #475569;")
-        self.btn_detail_refresh = QPushButton("↻ Обновить")
+        self.lbl_detail_metrics.setObjectName("SverkaMuted")
+        self.btn_detail_refresh = QPushButton(" Обновить")
         self.btn_detail_refresh.setFixedHeight(26)
         self.btn_detail_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_detail_refresh.clicked.connect(self._refresh_active_lookup)
@@ -996,22 +1003,18 @@ class Lookup1CMixin:
         lsp_lay.setSpacing(0)
 
         lsp_hdr_bar = QFrame()
-        lsp_hdr_bar.setStyleSheet(
-            "QFrame { background: #F1F5F9; border-bottom: 1px solid #CBD5E1; }"
-        )
+        lsp_hdr_bar.setObjectName("SverkaLspBar")
         lsp_hdr_lay = QHBoxLayout(lsp_hdr_bar)
         lsp_hdr_lay.setContentsMargins(10, 5, 10, 5)
         lsp_hdr_lay.setSpacing(6)
 
         self.lbl_lsp_summary = QLabel("Нажмите на сумму ЛСП в шапке для расчёта чистых расхождений")
-        self.lbl_lsp_summary.setStyleSheet(
-            "color: #334155; font-size: 8.5pt; font-weight: 700; border: none; background: transparent;"
-        )
+        self.lbl_lsp_summary.setObjectName("SverkaMuted")
 
         self.btn_lsp_flt_all = QPushButton("Все")
-        self.btn_lsp_flt_short = QPushButton("🔴 Недостачи")
-        self.btn_lsp_flt_surp = QPushButton("🔵 Излишки")
-        self.btn_lsp_flt_closed = QPushButton("🔀 Закрыто (0)")
+        self.btn_lsp_flt_short = QPushButton(" Недостачи")
+        self.btn_lsp_flt_surp = QPushButton(" Излишки")
+        self.btn_lsp_flt_closed = QPushButton(" Закрыто (0)")
         for mode_key, btn_f in (
             ("all", self.btn_lsp_flt_all),
             ("short", self.btn_lsp_flt_short),
@@ -1062,10 +1065,8 @@ class Lookup1CMixin:
 
         # 3.3 Нижняя миниатюрная панель листов (в стиле Excel footer sheet tabs)
         sheet_bar = QFrame()
+        sheet_bar.setObjectName("SverkaSheetBar")
         sheet_bar.setFixedHeight(28)
-        sheet_bar.setStyleSheet(
-            "QFrame { background: #E5E7EB; border-top: 1px solid #CBD5E1; }"
-        )
         sh_lay = QHBoxLayout(sheet_bar)
         sh_lay.setContentsMargins(6, 0, 8, 0)
         sh_lay.setSpacing(2)
@@ -1074,7 +1075,7 @@ class Lookup1CMixin:
         self.btn_sheet_diff = QPushButton("Только разницы")
         self.btn_sheet_detail = QPushButton("Детали")
         self.btn_sheet_detail.setVisible(False)
-        self.btn_sheet_lsp = QPushButton("💰 Разбор ЛСП")
+        self.btn_sheet_lsp = QPushButton(" Разбор ЛСП")
         self.btn_sheet_lsp.setVisible(False)
 
         for idx, b in enumerate((
@@ -1089,10 +1090,8 @@ class Lookup1CMixin:
             b.clicked.connect(lambda _=False, i=idx: self._switch_sverka_sheet(i))
             sh_lay.addWidget(b)
 
-        self.lbl_sheet_hint = QLabel("💡 2× клик по штрихкоду — локации • Клик по ЛСП — разбор без пересорта")
-        self.lbl_sheet_hint.setStyleSheet(
-            "color: #64748B; font-size: 8pt; font-weight: 500; border: none; background: transparent;"
-        )
+        self.lbl_sheet_hint = QLabel("2× клик по штрихкоду — локации • Клик по ЛСП — разбор без пересорта")
+        self.lbl_sheet_hint.setObjectName("SverkaMuted")
         sh_lay.addStretch(1)
         sh_lay.addWidget(self.lbl_sheet_hint)
         host_lay.addWidget(sheet_bar)
@@ -1127,17 +1126,70 @@ class Lookup1CMixin:
         tbl.cellDoubleClicked.connect(lambda r, c, t=tbl: self._on_sverka_row_double_clicked(t, r))
         return tbl
 
+    def _refresh_lookup_theme(self, dark: bool) -> None:
+        muted = "#9CA3AF" if dark else "#4B5563"
+        red_ic = "#F87171" if dark else "#B91C1C"
+        grn_ic = "#4ADE80" if dark else "#15803D"
+        blu_ic = "#38BDF8" if dark else "#0284C7"
+
+        if hasattr(self, "_sverka_overlay"):
+            self._sverka_overlay.set_dark_mode(dark)
+        if hasattr(self, "btn_load_ost"):
+            self.btn_load_ost.setIcon(make_icon("folder_open", red_ic, 15))
+        if hasattr(self, "btn_run_sverka"):
+            ic_name = "clock" if getattr(self, "_sverka_in_progress", False) else "bar_chart"
+            self.btn_run_sverka.setIcon(make_icon(ic_name, "#FFFFFF", 15))
+        if hasattr(self, "btn_export_sverka_xlsx"):
+            self.btn_export_sverka_xlsx.setIcon(make_icon("download", "#FFFFFF", 14))
+        if hasattr(self, "btn_detail_refresh"):
+            self.btn_detail_refresh.setIcon(make_icon("refresh", muted, 14))
+        if hasattr(self, "lbl_sverka_banner_ic"):
+            self.lbl_sverka_banner_ic.setPixmap(make_icon("check_circle", grn_ic, 15).pixmap(15, 15))
+        if hasattr(self, "btn_close_sverka_banner"):
+            self.btn_close_sverka_banner.setIcon(make_icon("x_close", grn_ic, 12))
+        if hasattr(self, "btn_sheet_detail"):
+            self.btn_sheet_detail.setIcon(make_icon("map_pin", red_ic, 13))
+        if hasattr(self, "btn_sheet_lsp"):
+            self.btn_sheet_lsp.setIcon(make_icon("coins", red_ic, 13))
+        if hasattr(self, "btn_lsp_flt_short"):
+            self.btn_lsp_flt_short.setIcon(make_status_dot("#EF4444" if dark else "#DC2626", 9))
+        if hasattr(self, "btn_lsp_flt_surp"):
+            self.btn_lsp_flt_surp.setIcon(make_status_dot(blu_ic, 9))
+        if hasattr(self, "btn_lsp_flt_closed"):
+            is_cl_act = getattr(self, "_sverka_lsp_filter_mode", "all") == "closed"
+            self.btn_lsp_flt_closed.setIcon(make_icon("swap", "#FFFFFF" if is_cl_act else muted, 13))
+
+        self._apply_sheet_tab_styles()
+        self._apply_lsp_filter_btn_styles()
+        if hasattr(self, "btn_sverka_lsp") and self.btn_sverka_lsp.isVisible():
+            self._update_header_lsp_badge()
+        if getattr(self, "_sverka_rows_all", None):
+            self._render_sverka_tables()
+
     def _apply_sheet_tab_styles(self) -> None:
-        active_css = (
-            "QPushButton { background: #FFFFFF; color: #107C41; border: 1px solid #CBD5E1; "
-            "border-top: none; border-bottom: 2px solid #107C41; border-radius: 0px; "
-            "padding: 2px 12px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
-        )
-        idle_css = (
-            "QPushButton { background: #E5E7EB; color: #475569; border: 1px solid transparent; "
-            "border-radius: 0px; padding: 2px 12px; font-size: 8.5pt; font-weight: 600; min-height: 0; }"
-            "QPushButton:hover { background: #F1F5F9; color: #0F172A; }"
-        )
+        dark = getattr(self, "_dark_mode", False)
+        if dark:
+            active_css = (
+                "QPushButton { background: #181A1F; color: #FCA5A5; border: 1px solid #2E333E; "
+                "border-top: none; border-bottom: 2px solid #EF4444; border-radius: 0px; "
+                "padding: 2px 12px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
+            )
+            idle_css = (
+                "QPushButton { background: #1C1F26; color: #9CA3AF; border: 1px solid transparent; "
+                "border-radius: 0px; padding: 2px 12px; font-size: 8.5pt; font-weight: 600; min-height: 0; }"
+                "QPushButton:hover { background: #262A34; color: #F3F4F6; }"
+            )
+        else:
+            active_css = (
+                "QPushButton { background: #FFFFFF; color: #B91C1C; border: 1px solid #CBD5E1; "
+                "border-top: none; border-bottom: 2px solid #DC2626; border-radius: 0px; "
+                "padding: 2px 12px; font-size: 8.5pt; font-weight: 700; min-height: 0; }"
+            )
+            idle_css = (
+                "QPushButton { background: #E5E7EB; color: #4B5563; border: 1px solid transparent; "
+                "border-radius: 0px; padding: 2px 12px; font-size: 8.5pt; font-weight: 600; min-height: 0; }"
+                "QPushButton:hover { background: #F3F4F6; color: #111827; }"
+            )
         for idx, b in enumerate((
             self.btn_sheet_all,
             self.btn_sheet_diff,
@@ -1149,15 +1201,23 @@ class Lookup1CMixin:
             b.setStyleSheet(active_css if is_act else idle_css)
 
     def _apply_lsp_filter_btn_styles(self) -> None:
+        dark = getattr(self, "_dark_mode", False)
         act_css = (
-            "QPushButton { background: #005A9E; color: #FFFFFF; border: 1px solid #004578; "
-            "border-radius: 2px; padding: 1px 9px; font-size: 8pt; font-weight: 700; min-height: 0; }"
+            "QPushButton { background: #B91C1C; color: #FFFFFF; border: 1px solid #991B1B; "
+            "border-radius: 3px; padding: 1px 9px; font-size: 8pt; font-weight: 700; min-height: 0; }"
         )
-        idle_css = (
-            "QPushButton { background: #FFFFFF; color: #334155; border: 1px solid #CBD5E1; "
-            "border-radius: 2px; padding: 1px 9px; font-size: 8pt; font-weight: 600; min-height: 0; }"
-            "QPushButton:hover { background: #E2E8F0; }"
-        )
+        if dark:
+            idle_css = (
+                "QPushButton { background: #262A34; color: #D1D5DB; border: 1px solid #3B404E; "
+                "border-radius: 3px; padding: 1px 9px; font-size: 8pt; font-weight: 600; min-height: 0; }"
+                "QPushButton:hover { background: #323744; color: #FFFFFF; }"
+            )
+        else:
+            idle_css = (
+                "QPushButton { background: #FFFFFF; color: #374151; border: 1px solid #CBD5E1; "
+                "border-radius: 3px; padding: 1px 9px; font-size: 8pt; font-weight: 600; min-height: 0; }"
+                "QPushButton:hover { background: #F3F4F6; }"
+            )
         for mode_key, btn_f in (
             ("all", self.btn_lsp_flt_all),
             ("short", self.btn_lsp_flt_short),
@@ -1167,6 +1227,11 @@ class Lookup1CMixin:
             is_act = (mode_key == self._sverka_lsp_filter_mode)
             btn_f.setChecked(is_act)
             btn_f.setStyleSheet(act_css if is_act else idle_css)
+        if hasattr(self, "btn_lsp_flt_closed"):
+            muted = "#9CA3AF" if dark else "#4B5563"
+            self.btn_lsp_flt_closed.setIcon(
+                make_icon("swap", "#FFFFFF" if self._sverka_lsp_filter_mode == "closed" else muted, 13)
+            )
 
     def _set_lsp_filter_mode(self, mode: str) -> None:
         self._sverka_lsp_filter_mode = mode
@@ -1192,12 +1257,13 @@ class Lookup1CMixin:
             f"Разница (Подсчёт - База): {diff_txt} сум\n\n"
             f"Нажмите, чтобы открыть Разбор ЛСП (без пересорта)"
         )
+        dm = getattr(self, "_dark_mode", False)
         if diff_lsp < -0.5:
-            fg, hov = "#B91C1C", "#DC2626"
+            fg, hov = ("#F87171", "#FCA5A5") if dm else ("#B91C1C", "#DC2626")
         elif diff_lsp > 0.5:
-            fg, hov = "#005A9E", "#0078D7"
+            fg, hov = ("#38BDF8", "#7DD3FC") if dm else ("#0284C7", "#0369A1")
         else:
-            fg, hov = "#107C41", "#16A34A"
+            fg, hov = ("#4ADE80", "#86EFAC") if dm else ("#15803D", "#16A34A")
 
         self.btn_sverka_lsp.setStyleSheet(
             f"QPushButton {{ background: transparent; color: {fg}; border: none; "
@@ -1224,7 +1290,7 @@ class Lookup1CMixin:
                 fname = meta.get("filename") or "ostatka.xlsx"
                 dt = meta.get("loaded_at") or ""
                 self.lbl_ost_status.setText(
-                    f"✅ Остатки 1C ({branch}): {len(self._ostatka_map):,} поз. • {fname} ({dt})".replace(",", " ")
+                    f"Остатки 1C ({branch}): {len(self._ostatka_map):,} поз. • {fname} ({dt})".replace(",", " ")
                 )
                 self.btn_run_sverka.setEnabled(True)
             else:
@@ -1256,7 +1322,7 @@ class Lookup1CMixin:
             fname = meta.get("filename") or Path(path_str).name
             dt = meta.get("loaded_at") or ""
             self.lbl_ost_status.setText(
-                f"✅ Остатки 1C ({br}): {len(ost_map):,} поз. • {fname} ({dt})".replace(",", " ")
+                f"Остатки 1C ({br}): {len(ost_map):,} поз. • {fname} ({dt})".replace(",", " ")
             )
             self.btn_run_sverka.setEnabled(True)
 
@@ -1280,7 +1346,8 @@ class Lookup1CMixin:
 
         self._sverka_in_progress = True
         self.btn_run_sverka.setEnabled(False)
-        self.btn_run_sverka.setText("⏳ Сверка...")
+        self.btn_run_sverka.setText(" Сверка...")
+        self.btn_run_sverka.setIcon(make_icon("clock", "#FFFFFF", 15))
         self.btn_export_sverka_xlsx.setEnabled(False)
         self.lbl_sverka_lsp_sep.setVisible(False)
         self.btn_sverka_lsp.setVisible(False)
@@ -1302,7 +1369,7 @@ class Lookup1CMixin:
                     return
                 pending_online = int(res.get("pending_online") or 0)
                 if pending_online <= 0:
-                    self._show_sverka_sync_banner("✅ Все файлы терминалов отправлены в бот")
+                    self._show_sverka_sync_banner("Все файлы терминалов отправлены в бот")
                     self._execute_reconcile_table(br, ost_bytes)
                 else:
                     self._sverka_sync_timer.start()
@@ -1339,7 +1406,7 @@ class Lookup1CMixin:
             if (tot > 0 and up >= tot) or elapsed >= 12.0:
                 self._sverka_sync_timer.stop()
                 self._show_sverka_sync_banner(
-                    f"✅ Все файлы терминалов отправлены в бот ({up} из {max(tot, up)})"
+                    f"Все файлы терминалов отправлены в бот ({up} из {max(tot, up)})"
                 )
                 ost_bytes = control_engine.get_branch_ostatka_bytes(br)
                 if ost_bytes:
@@ -1368,7 +1435,8 @@ class Lookup1CMixin:
             self._sverka_in_progress = False
             self._sverka_overlay.hide_overlay()
             self.btn_run_sverka.setEnabled(True)
-            self.btn_run_sverka.setText("📊 Сделать сверку")
+            self.btn_run_sverka.setText(" Сделать сверку")
+            self.btn_run_sverka.setIcon(make_icon("bar_chart", "#FFFFFF", 15))
             if self._current_branch != br:
                 return
             xlsx_bytes, fname, stats, rows_all, rows_diff, baza_lsp, fact_lsp, net_lsp = res
@@ -1386,8 +1454,8 @@ class Lookup1CMixin:
             short = stats.get("shortage_count", stats.get("short_cnt", 0))
             surp = stats.get("surplus_count", stats.get("surplus_cnt", 0))
             self.lbl_sverka_stats.setText(
-                f"Всего: {len(rows_all):,}  •  ✅ Совпало: {matched}  •  "
-                f"🔴 Недостач: {short}  •  🟢 Излишков: {surp}".replace(",", " ")
+                f"Всего: {len(rows_all):,}  •  Совпало: {matched}  •  "
+                f"Недостач: {short}  •  Излишков: {surp}".replace(",", " ")
             )
             self._update_header_lsp_badge()
             self.btn_sheet_all.setText(f"Все позиции ({len(rows_all)})")
@@ -1407,7 +1475,8 @@ class Lookup1CMixin:
         self._sverka_lsp_in_progress = False
         self._sverka_overlay.hide_overlay()
         self.btn_run_sverka.setEnabled(bool(self._ostatka_map))
-        self.btn_run_sverka.setText("📊 Сделать сверку")
+        self.btn_run_sverka.setText(" Сделать сверку")
+        self.btn_run_sverka.setIcon(make_icon("bar_chart", "#FFFFFF", 15))
 
     # =========================================================================
     # Отрисовка таблиц (Все позиции + Только разницы + Разбор ЛСП)
@@ -1428,10 +1497,11 @@ class Lookup1CMixin:
         tbl.setUpdatesEnabled(False)
         try:
             tbl.setRowCount(len(rows))
-            red_bg = QColor("#FEE2E2")
-            red_fg = QColor("#B91C1C")
-            grn_bg = QColor("#DCFCE7")
-            grn_fg = QColor("#15803D")
+            dm = getattr(self, "_dark_mode", False)
+            red_bg = QColor("#3B1519" if dm else "#FEE2E2")
+            red_fg = QColor("#FCA5A5" if dm else "#B91C1C")
+            grn_bg = QColor("#102B20" if dm else "#DCFCE7")
+            grn_fg = QColor("#4ADE80" if dm else "#15803D")
             bold_font = QFont()
             bold_font.setBold(True)
 
@@ -1502,14 +1572,14 @@ class Lookup1CMixin:
             short_lsp_txt = _fmt_lsp_money(res.get("short_lsp", 0.0), signed=True)
             surp_lsp_txt = _fmt_lsp_money(res.get("surp_lsp", 0.0), signed=True)
             net_lsp_txt = _fmt_lsp_money(res.get("net_lsp", 0.0), signed=True)
-            zero_note = f"  •  ⚠ без ЛСП: {zero_lsp_cnt}" if zero_lsp_cnt > 0 else ""
+            zero_note = f"  •  без ЛСП: {zero_lsp_cnt}" if zero_lsp_cnt > 0 else ""
 
             self.lbl_lsp_summary.setText(
                 f"Чистых: {len(self._sverka_lsp_rows)} (пересорт: {closed_pairs})  •  "
-                f"🔴 {short_lsp_txt}  •  🔵 {surp_lsp_txt}  •  Итого: {net_lsp_txt}{zero_note}"
+                f"Нед.: {short_lsp_txt}  •  Изл.: {surp_lsp_txt}  •  Итого: {net_lsp_txt}{zero_note}"
             )
-            self.btn_lsp_flt_closed.setText(f"🔀 Закрыто ({closed_pairs})")
-            self.btn_sheet_lsp.setText(f"💰 Разбор ЛСП ({len(self._sverka_lsp_rows)})")
+            self.btn_lsp_flt_closed.setText(f" Закрыто ({closed_pairs})")
+            self.btn_sheet_lsp.setText(f" Разбор ЛСП ({len(self._sverka_lsp_rows)})")
             self.btn_sheet_lsp.setVisible(True)
             self._render_lsp_breakdown_table()
             self._switch_sverka_sheet(3)
@@ -1555,8 +1625,9 @@ class Lookup1CMixin:
                 tbl.setColumnWidth(6, 118)
 
                 tbl.setRowCount(len(pairs))
-                blu_fg = QColor("#005A9E")
-                grn_fg = QColor("#15803D")
+                dm = getattr(self, "_dark_mode", False)
+                blu_fg = QColor("#38BDF8" if dm else "#0284C7")
+                grn_fg = QColor("#4ADE80" if dm else "#15803D")
                 bold_f = QFont()
                 bold_f.setBold(True)
                 for r_i, p in enumerate(pairs):
@@ -1615,10 +1686,11 @@ class Lookup1CMixin:
                 tbl.setColumnWidth(3, 82)
                 tbl.setColumnWidth(4, 128)
             tbl.setRowCount(len(rows))
-            red_bg = QColor("#FEE2E2")
-            red_fg = QColor("#B91C1C")
-            blu_bg = QColor("#DBEAFE")
-            blu_fg = QColor("#005A9E")
+            dm = getattr(self, "_dark_mode", False)
+            red_bg = QColor("#3B1519" if dm else "#FEE2E2")
+            red_fg = QColor("#FCA5A5" if dm else "#B91C1C")
+            blu_bg = QColor("#0F2438" if dm else "#E0F2FE")
+            blu_fg = QColor("#38BDF8" if dm else "#0284C7")
             bold_font = QFont()
             bold_font.setBold(True)
 
@@ -1691,7 +1763,7 @@ class Lookup1CMixin:
 
         self._sverka_detail_bc = bc
         self._pending_lookup_query = bc
-        self.btn_sheet_detail.setText(f"📍 {bc}")
+        self.btn_sheet_detail.setText(f" {bc}")
         self.btn_sheet_detail.setVisible(True)
         self._switch_sverka_sheet(2)
 
@@ -1744,7 +1816,7 @@ class Lookup1CMixin:
             QMessageBox.information(
                 self,
                 "Файл сохранён",
-                f"✅ Файл сверки 1С для филиала {br} сохранён (включая «Разбор_ЛСП» и «Пересорт_Закрыто»):\n{save_path}",
+                f"Файл сверки 1С для филиала {br} сохранён (включая «Разбор_ЛСП» и «Пересорт_Закрыто»):\n{save_path}",
             )
 
         def _err(e: str) -> None:
@@ -1773,7 +1845,7 @@ class Lookup1CMixin:
 
         self._sverka_detail_bc = bc
         self._pending_lookup_query = bc
-        self.btn_sheet_detail.setText(f"📍 {bc}")
+        self.btn_sheet_detail.setText(f" {bc}")
         self.btn_sheet_detail.setVisible(True)
         self._switch_sverka_sheet(2)
 
@@ -1800,9 +1872,10 @@ class Lookup1CMixin:
             self.tbl_detail_locs.setRowCount(len(rows))
             for r_i, it in enumerate(rows):
                 qty_val = it.get("qty") if it.get("qty") is not None else it.get("quantity", 0)
+                is_up = bool(it.get("is_uploaded"))
                 st_txt = str(it.get("status") or "").strip()
                 if not st_txt:
-                    st_txt = "✅ Выгружен" if it.get("is_uploaded") else "🟢 В эфире"
+                    st_txt = "Выгружен" if is_up else "В эфире"
                 vals = (
                     str(it.get("location") or "—"),
                     str(it.get("employee") or "—"),
@@ -1810,10 +1883,14 @@ class Lookup1CMixin:
                     fmt_qty(qty_val),
                     st_txt,
                 )
+                dm_loc = getattr(self, "_dark_mode", False)
+                ic_st = make_icon("check_circle", "#4ADE80" if dm_loc else "#15803D", 13) if is_up else make_status_dot("#22C55E" if dm_loc else "#16A34A", 10, ring=True)
                 for c_i, v in enumerate(vals):
                     cell = QTableWidgetItem(v)
                     if c_i in (0, 3, 4):
                         cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if c_i == 4:
+                        cell.setIcon(ic_st)
                     self.tbl_detail_locs.setItem(r_i, c_i, cell)
             if not rows:
                 self.tbl_detail_locs.setRowCount(1)

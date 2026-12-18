@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 import control_engine
 from control_ui.constants import fmt_ago, fmt_qty
 from control_ui.dialogs import PinDialog, SessionItemsDialog
+from ui_icons import make_icon, make_status_dot
 
 
 class LiveMonitorMixin:
@@ -49,9 +50,9 @@ class LiveMonitorMixin:
         l.setContentsMargins(12, 8, 12, 8)
         l.setSpacing(2)
         lbl_t = QLabel(label)
-        lbl_t.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
+        lbl_t.setObjectName("KpiTitle")
         lbl_v = QLabel("0")
-        lbl_v.setStyleSheet("font-size: 15pt; font-weight: 700;")
+        lbl_v.setObjectName("KpiValue")
         l.addWidget(lbl_t)
         l.addWidget(lbl_v)
         return card, lbl_v
@@ -216,31 +217,44 @@ class LiveMonitorMixin:
         self.lbl_status_branch.setText(f"Филиал: {self._current_branch}  |  Онлайн: {online_cnt} / {tot_sess}")
 
         self.tbl_sessions.setRowCount(len(sessions))
-        state_labels = {
-            "scanning": ("🟢 Сканирует", "#15803D"),
-            "idle": ("🟡 Пауза", "#B45309"),
-            "finished": ("✅ Закончено", "#15803D"),
-            "updated": ("🔄 Обновлено", "#005A9E"),
-            "uploaded": ("✅ Закончено", "#15803D"),
-            "offline": ("🔴 Офлайн", "#6B7280"),
+        dm = self._dark_mode
+        c_grn = "#4ADE80" if dm else "#15803D"
+        c_amb = "#FBBF24" if dm else "#B45309"
+        c_blu = "#38BDF8" if dm else "#0284C7"
+        c_off = "#9CA3AF" if dm else "#6B7280"
+        c_red = "#F87171" if dm else "#DC2626"
+
+        ic_scan = make_status_dot("#22C55E" if dm else "#16A34A", 11, ring=True)
+        ic_idle = make_status_dot("#F59E0B", 11, ring=True)
+        ic_done = make_icon("check_circle", c_grn, 14)
+        ic_upd = make_icon("refresh", c_blu, 14)
+        ic_off = make_status_dot("#EF4444" if dm else "#DC2626", 10, ring=False)
+        ic_warn = make_icon("alert_triangle", c_amb, 14)
+        ic_del = make_icon("x_close", c_red, 13)
+
+        state_meta = {
+            "scanning": ("Сканирует", c_grn, ic_scan),
+            "idle": ("Пауза", c_amb, ic_idle),
+            "finished": ("Закончено", c_grn, ic_done),
+            "updated": ("Обновлено", c_blu, ic_upd),
+            "uploaded": ("Закончено", c_grn, ic_done),
+            "offline": ("Офлайн", c_off, ic_off),
         }
 
         self._last_sessions = sessions
-        idle_bg = QBrush(QColor("#3D2C0A" if self._dark_mode else "#FFFBEB"))
+        idle_bg = QBrush(QColor("#38280B" if dm else "#FFFBEB"))
 
         for r, s in enumerate(sessions):
             sid = s["session_id"]
             emp_name = str(s.get("employee") or "—")
             shelf_name = str(s.get("shelf") or s.get("loc_prefix") or "—")
             st_key = s.get("state", "offline")
-            st_text, st_col = state_labels.get(st_key, ("🔴 Офлайн", "#6B7280"))
+            st_text, st_col, st_icon = state_meta.get(st_key, ("Офлайн", c_off, ic_off))
 
             speed = float(s.get("speed_per_min") or 0.0)
             scan_ago = int(s.get("last_scan_sec") or 9999)
             is_idle_warn = (st_key in ("idle", "scanning") and 300 <= scan_ago < 9000)
             act_txt = f"{speed:.1f} шт/мин • {fmt_ago(scan_ago)}"
-            if is_idle_warn:
-                act_txt += " ⚠"
 
             vals = [
                 emp_name,
@@ -261,8 +275,10 @@ class LiveMonitorMixin:
                     else Qt.AlignmentFlag.AlignCenter
                 )
                 if c == 7 and is_idle_warn:
-                    item.setForeground(QColor("#B45309"))
+                    item.setIcon(ic_warn)
+                    item.setForeground(QColor(c_amb))
                 if c == 8:
+                    item.setIcon(st_icon)
                     item.setForeground(QColor(st_col))
                     f = item.font()
                     f.setBold(True)
@@ -278,7 +294,8 @@ class LiveMonitorMixin:
             d_lay.setContentsMargins(2, 2, 2, 2)
             d_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            btn_del = QPushButton("✕")
+            btn_del = QPushButton()
+            btn_del.setIcon(ic_del)
             btn_del.setObjectName("TableDeleteXBtn")
             btn_del.setToolTip(f"Удалить сеанс «{emp_name}» (PIN)")
             btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -328,7 +345,7 @@ class LiveMonitorMixin:
             QMessageBox.information(
                 self,
                 "Сообщение отправлено",
-                f"✅ Сообщение отправлено на все ПК филиала (получателей: {cnt}).",
+                f"Сообщение отправлено на все ПК филиала (получателей: {cnt}).",
             )
 
         self._start_worker(
@@ -378,14 +395,14 @@ class LiveMonitorMixin:
         self.progress_bar.setStyleSheet("")
         self.progress_strip.setVisible(True)
         self.progress_bar.setValue(10)
-        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #005A9E;")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #F87171;" if self._dark_mode else "font-weight: 700; color: #B91C1C;")
         self.lbl_progress_msg.setText("Отправка команды массовой выгрузки на все ПК филиала...")
         self.btn_force_upload.setEnabled(False)
 
         def _ok(res: dict) -> None:
             pending = int(res.get("pending_online") or 0)
             if pending == 0:
-                self._finish_upload_progress("✅ Готово! Все сеансы филиала загружены в бот.")
+                self._finish_upload_progress("Готово! Все сеансы филиала загружены в бот.")
             else:
                 self._upload_poll_active = True
                 self._upload_poll_started = time.time()
@@ -422,7 +439,7 @@ class LiveMonitorMixin:
 
             elapsed = time.time() - self._upload_poll_started
             if up >= tot or elapsed >= 18.0:
-                self._finish_upload_progress(f"✅ Готово! Загружено в бот: {up} из {tot} сеансов.")
+                self._finish_upload_progress(f"Готово! Загружено в бот: {up} из {tot} сеансов.")
 
         self._start_worker(control_engine.fetch_branch_status, _ok, lambda _e: None, self._current_branch)
 
@@ -431,7 +448,7 @@ class LiveMonitorMixin:
         self._upload_timer.stop()
         self.progress_bar.setValue(100)
         self.progress_bar.setStyleSheet("QProgressBar::chunk { background: #107C41; }")
-        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #15803D;")
+        self.lbl_progress_msg.setStyleSheet("font-weight: 700; color: #4ADE80;" if self._dark_mode else "font-weight: 700; color: #15803D;")
         self.lbl_progress_msg.setText(msg)
         self.lbl_status_main.setText(msg)
         self.btn_force_upload.setEnabled(True)
@@ -514,7 +531,7 @@ class LiveMonitorMixin:
                 QMessageBox.information(
                     self,
                     "Файл сохранён",
-                    f"✅ Сводный файл филиала {br} сохранён:\n{save_path}\n\n"
+                    f"Сводный файл филиала {br} сохранён:\n{save_path}\n\n"
                     f"• Сеансов: {sess_cnt}\n• Всего подсчитано: {tot} шт.\n• Неизвестных строк: {unk}",
                 )
             except Exception as exc:

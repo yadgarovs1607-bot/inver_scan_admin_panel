@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from control_core import api_client as control_engine
 from control_ui.constants import APP_VERSION, fmt_qty
 from control_ui.workers import WorkerThread
+from ui_icons import make_icon
 
 
 class SessionItemsDialog(QDialog):
@@ -34,7 +35,7 @@ class SessionItemsDialog(QDialog):
         self._last_sig: tuple = ()
         self._loading: bool = False
         self._workers: List[WorkerThread] = []
-        self.setWindowTitle(f"👁 Сеанс: {employee} ({shelf})")
+        self.setWindowTitle(f"Сеанс: {employee} ({shelf})")
         self.resize(960, 580)
 
         lay = QVBoxLayout(self)
@@ -50,9 +51,17 @@ class SessionItemsDialog(QDialog):
         self.inp_filter.textChanged.connect(self._render_filtered)
         self.chk_unk = QCheckBox("Только неизв.")
         self.chk_unk.toggled.connect(self._render_filtered)
-        self.btn_ref = QPushButton("↻ Обновить")
+        dark = bool(getattr(parent, "_dark_mode", False))
+        ic_muted = "#9CA3AF" if dark else "#4B5563"
+        self._is_dark = dark
+        self.btn_ref = QPushButton(" Обновить")
+        self.btn_ref.setIcon(make_icon("refresh", ic_muted, 14))
         self.btn_ref.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_ref.clicked.connect(self._load)
+        lbl_u_ic = QLabel()
+        lbl_u_ic.setFixedSize(18, 18)
+        lbl_u_ic.setPixmap(make_icon("user", "#F87171" if dark else "#B91C1C", 16).pixmap(16, 16))
+        top.addWidget(lbl_u_ic)
         top.addWidget(self.lbl_info, 1)
         top.addWidget(self.inp_filter)
         top.addWidget(self.chk_unk)
@@ -110,7 +119,7 @@ class SessionItemsDialog(QDialog):
             tot_num = float(sess.get("total_qty", sum(float(x.get("quantity") or 0) for x in items)))
             tot = fmt_qty(tot_num)
             unk = int(sess.get("unknown_rows", sum(1 for x in items if not x.get("is_known"))))
-            self.lbl_info.setText(f"👤 {emp}  •  Строк: {len(items)}  •  Всего: {tot} шт.  •  Неизв.: {unk}")
+            self.lbl_info.setText(f"{emp}  •  Строк: {len(items)}  •  Всего: {tot} шт.  •  Неизв.: {unk}")
             sig = (
                 len(items),
                 round(tot_num, 3),
@@ -155,8 +164,12 @@ class SessionItemsDialog(QDialog):
         self.tbl.setUpdatesEnabled(False)
         try:
             self.tbl.setRowCount(len(rows))
-            c_ok = QColor("#15803D")
-            c_unk = QColor("#DC2626")
+            c_ok_hex = "#4ADE80" if self._is_dark else "#15803D"
+            c_unk_hex = "#F87171" if self._is_dark else "#DC2626"
+            c_ok = QColor(c_ok_hex)
+            c_unk = QColor(c_unk_hex)
+            ic_ok = make_icon("check_circle", c_ok_hex, 13)
+            ic_unk = make_icon("alert_triangle", c_unk_hex, 13)
             for r, it in enumerate(rows):
                 known = bool(it.get("is_known"))
                 vals = (
@@ -166,13 +179,14 @@ class SessionItemsDialog(QDialog):
                     str(it.get("product_name") or "Неизвестный товар"),
                     str(it.get("department") or ""),
                     fmt_qty(it.get("quantity", 0)),
-                    "✅ Известен" if known else "⚠ Неизв.",
+                    "Известен" if known else "Неизв.",
                 )
                 for c, v in enumerate(vals):
                     cell = QTableWidgetItem(v)
                     if c == 5:
                         cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                     elif c == 6:
+                        cell.setIcon(ic_ok if known else ic_unk)
                         cell.setForeground(c_ok if known else c_unk)
                     self.tbl.setItem(r, c, cell)
         finally:
@@ -189,16 +203,24 @@ class LocationItemsDialog(QDialog):
         self._branch = branch
         self._loc = loc
         self._workers: List[WorkerThread] = []
-        self.setWindowTitle(f"🗺 Стеллаж {loc} — {branch}")
+        self.setWindowTitle(f"Стеллаж {loc} — {branch}")
         self.resize(880, 520)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
         lay.setSpacing(10)
 
+        dark = bool(getattr(parent, "_dark_mode", False))
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        lbl_pin_ic = QLabel()
+        lbl_pin_ic.setFixedSize(18, 18)
+        lbl_pin_ic.setPixmap(make_icon("map_pin", "#F87171" if dark else "#B91C1C", 16).pixmap(16, 16))
         self.lbl_info = QLabel(f"Загрузка товаров на стеллаже {loc}...")
         self.lbl_info.setStyleSheet("font-size: 11pt; font-weight: 800;")
-        lay.addWidget(self.lbl_info)
+        hdr_row.addWidget(lbl_pin_ic)
+        hdr_row.addWidget(self.lbl_info, 1)
+        lay.addLayout(hdr_row)
 
         self.tbl = QTableWidget(0, 6)
         self.tbl.setHorizontalHeaderLabels(["Сотрудник", "Штрихкод", "Артикул", "Наименование", "Отдел", "Кол-во"])
@@ -235,9 +257,9 @@ class LocationItemsDialog(QDialog):
             items = data.get("items") or []
             tot = fmt_qty(data.get("total_qty", 0))
             if not items:
-                self.lbl_info.setText(f"📍 Стеллаж {self._loc}: пока 0 товаров (пусто или пропущен)")
+                self.lbl_info.setText(f"Стеллаж {self._loc}: пока 0 товаров (пусто или пропущен)")
             else:
-                self.lbl_info.setText(f"📍 Стеллаж {self._loc}  •  Строк: {len(items)}  •  Всего: {tot} шт.")
+                self.lbl_info.setText(f"Стеллаж {self._loc}  •  Строк: {len(items)}  •  Всего: {tot} шт.")
             self.tbl.setRowCount(len(items))
             for r, it in enumerate(items):
                 vals = [
@@ -286,11 +308,20 @@ class PinDialog(QDialog):
         lay.setContentsMargins(24, 22, 24, 20)
         lay.setSpacing(12)
 
+        dark = bool(getattr(parent, "_dark_mode", False))
+        pin_col = "#F87171" if dark else "#B91C1C"
+        t_row = QHBoxLayout()
+        t_row.setSpacing(8)
+        lbl_sh = QLabel()
+        lbl_sh.setFixedSize(20, 20)
+        lbl_sh.setPixmap(make_icon("shield_lock", pin_col, 18).pixmap(18, 18))
         lbl_title = QLabel(
-            f"🔐 Открыть филиал «{branch}»" if is_create else f"🔐 Требуется PIN-код ({branch})"
+            f"Открыть филиал «{branch}»" if is_create else f"Требуется PIN-код ({branch})"
         )
-        lbl_title.setStyleSheet("font-size: 12pt; font-weight: 800; color: #DC2626;")
-        lay.addWidget(lbl_title)
+        lbl_title.setStyleSheet(f"font-size: 12pt; font-weight: 800; color: {pin_col};")
+        t_row.addWidget(lbl_sh)
+        t_row.addWidget(lbl_title, 1)
+        lay.addLayout(t_row)
 
         if is_create:
             desc = (

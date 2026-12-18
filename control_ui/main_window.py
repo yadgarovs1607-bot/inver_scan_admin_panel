@@ -30,7 +30,7 @@ from control_ui.pages.peresort_tab import PeresortTabMixin
 from control_ui.pages.shelf_map import ShelfMapMixin
 from control_ui.themes import DARK_QSS, LIGHT_QSS
 from control_ui.workers import WorkerThread
-from ui_icons import apply_fusion_palette, make_icon
+from ui_icons import apply_fusion_palette, make_brand_pixmap, make_icon
 from updater import MandatoryUpdateDialog, UpdateCheckWorker
 
 
@@ -207,11 +207,12 @@ class InverScanControlWindow(
         hdr_row = self._sb_hdr_row
         hdr_row.setContentsMargins(2, 0, 0, 4)
         hdr_row.setSpacing(7)
-        self.sb_badge = QLabel("IC")
+        self.sb_badge = QLabel()
         sb_badge = self.sb_badge
         sb_badge.setObjectName("BrandBadge")
         sb_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sb_badge.setFixedSize(28, 28)
+        sb_badge.setPixmap(make_brand_pixmap("admin", 28))
         self.sb_brand_box = QWidget()
         bb_lay = QVBoxLayout(self.sb_brand_box)
         bb_lay.setContentsMargins(0, 0, 0, 0)
@@ -324,7 +325,7 @@ class InverScanControlWindow(
         foot.setContentsMargins(2, 2, 0, 0)
         foot.setSpacing(4)
         self.lbl_last_sync = QLabel("Ожидание...")
-        self.lbl_last_sync.setStyleSheet("color: #6B7280; font-size: 8pt; font-weight: 600;")
+        self.lbl_last_sync.setObjectName("SidebarMuted")
 
         self.btn_theme = QPushButton()
         self.btn_theme.setObjectName("IconBtn")
@@ -401,16 +402,16 @@ class InverScanControlWindow(
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setMinimumWidth(260)
-        btn_hide_prog = QPushButton("✕")
-        btn_hide_prog.setObjectName("IconBtn")
-        btn_hide_prog.setFixedSize(26, 26)
-        btn_hide_prog.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_hide_prog.setToolTip("Скрыть панель прогресса")
-        btn_hide_prog.clicked.connect(lambda: (self._progress_hide_timer.stop(), self.progress_strip.setVisible(False)))
+        self.btn_hide_prog = QPushButton()
+        self.btn_hide_prog.setObjectName("IconBtn")
+        self.btn_hide_prog.setFixedSize(26, 26)
+        self.btn_hide_prog.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_hide_prog.setToolTip("Скрыть панель прогресса")
+        self.btn_hide_prog.clicked.connect(lambda: (self._progress_hide_timer.stop(), self.progress_strip.setVisible(False)))
 
         p_lay.addWidget(self.lbl_progress_msg, 1)
         p_lay.addWidget(self.progress_bar, 1)
-        p_lay.addWidget(btn_hide_prog)
+        p_lay.addWidget(self.btn_hide_prog)
         ws_lay.addWidget(self.progress_strip)
 
         # View Stack (3 active tabs: Live, 1C Lookup, Shelf Map)
@@ -514,13 +515,13 @@ class InverScanControlWindow(
 
     def _refresh_sidebar_icons(self) -> None:
         dark = getattr(self, "_dark_mode", False)
-        muted = "#A0A0A0" if dark else "#444444"
-        active_col = "#93C5FD" if dark else "#005A9E"
+        muted = "#9CA3AF" if dark else "#4B5563"
+        active_col = "#F87171" if dark else "#B91C1C"
         danger_col = "#F87171" if dark else "#B91C1C"
         green_col = "#34D399" if dark else "#107C41"
 
         self.btn_collapse.setIcon(make_icon("panel_right" if self._sidebar_collapsed else "panel_left", muted, 15))
-        self.btn_branch_pill.setIcon(make_icon("store", green_col, 15))
+        self.btn_branch_pill.setIcon(make_icon("store", danger_col, 15))
         for i, (btn, _lbl, ic) in enumerate(self._nav_buttons):
             btn.setIcon(make_icon(ic, active_col if i == self._active_tab_idx else muted, 15))
         self.btn_download_excel.setIcon(make_icon("excel", green_col, 15))
@@ -528,6 +529,10 @@ class InverScanControlWindow(
         self.btn_force_upload.setIcon(make_icon("flag", "#FFFFFF", 15))
         self.btn_close_all.setIcon(make_icon("trash", danger_col, 15))
         self.btn_refresh_now.setIcon(make_icon("refresh", muted, 14))
+        if hasattr(self, "btn_hide_prog"):
+            self.btn_hide_prog.setIcon(make_icon("x_close", muted, 13))
+        if hasattr(self, "btn_enter_branch"):
+            self.btn_enter_branch.setIcon(make_icon("arrow_right", "#FFFFFF", 15))
         theme_ic = make_icon("sun" if dark else "moon", muted, 15)
         info_ic = make_icon("info", muted, 15)
         self.btn_theme.setIcon(theme_ic)
@@ -545,9 +550,15 @@ class InverScanControlWindow(
     def _apply_theme(self, dark: bool) -> None:
         app = QApplication.instance()
         if app is not None:
-            apply_fusion_palette(app, dark)
+            apply_fusion_palette(app, dark, accent_mode="admin")
             app.setStyleSheet(DARK_QSS if dark else LIGHT_QSS)
         self._refresh_sidebar_icons()
+        if hasattr(self, "_refresh_lookup_theme"):
+            self._refresh_lookup_theme(dark)
+        if hasattr(self, "_refresh_shelf_map_theme"):
+            self._refresh_shelf_map_theme(dark)
+        if hasattr(self, "_refresh_peresort_icons"):
+            self._refresh_peresort_icons()
 
     def _show_about_dialog(self) -> None:
         AboutDialog(self).exec()

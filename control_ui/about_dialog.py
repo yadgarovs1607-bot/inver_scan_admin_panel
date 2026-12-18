@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from control_ui.constants import APP_VERSION
+from ui_icons import make_brand_pixmap
 
 
 def _detect_dark(parent: Optional[QWidget], dark_arg: Optional[bool]) -> bool:
@@ -54,14 +55,14 @@ class AboutDialog(QDialog):
         self.resize(670, 610)
         self.setModal(True)
 
-        bg = "#1E1E1E" if is_dark else "#F5F5F5"
-        card_bg = "#252526" if is_dark else "#FFFFFF"
-        border = "#3E3E42" if is_dark else "#D0D7DE"
-        text_main = "#E5E7EB" if is_dark else "#1F2937"
-        text_muted = "#9CA3AF" if is_dark else "#6B7280"
-        accent = "#60A5FA" if is_dark else "#005A9E"
-        rel_bg = "#1C2F4A" if is_dark else "#F0F7FF"
-        rel_border = "#0E639C" if is_dark else "#BFDBFE"
+        bg = "#16181D" if is_dark else "#F3F4F6"
+        card_bg = "#1F222A" if is_dark else "#FFFFFF"
+        border = "#2E333E" if is_dark else "#D1D5DB"
+        text_main = "#E5E7EB" if is_dark else "#111827"
+        text_muted = "#9CA3AF" if is_dark else "#4B5563"
+        accent = "#F87171" if is_dark else "#B91C1C"
+        rel_bg = "#2F171A" if is_dark else "#FEF2F2"
+        rel_border = "#7F1D1D" if is_dark else "#FECACA"
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -70,13 +71,10 @@ class AboutDialog(QDialog):
         # Заголовок
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(10)
-        badge = QLabel("IC")
-        badge.setFixedSize(36, 36)
+        badge = QLabel()
+        badge.setFixedSize(38, 38)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(
-            "background: #B91C1C; color: #FFFFFF; border: 1px solid #991B1B; "
-            "border-radius: 2px; font-size: 11pt; font-weight: 800;"
-        )
+        badge.setPixmap(make_brand_pixmap("admin", 38))
         title_box = QVBoxLayout()
         title_box.setSpacing(1)
         lbl_t = QLabel(f"InverScan Control v{APP_VERSION}")
